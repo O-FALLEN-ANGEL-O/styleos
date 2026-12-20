@@ -29,13 +29,19 @@
 - [x] Closet "Style it": build a full look around one item you own
 - [x] Share any look as a 1080px image card (Android share sheet, or download)
 
-## Phase 3 — Next
-- Real product results with images + live prices (needs a tiny proxy on Oracle server)
-- Lower-body / full-outfit try-on (different try-on Space)
-- MediaPipe Face Mesh hair try-on overlay
-- Body-language video drill (eye contact, gestures) with live feedback
+## Phase 3 — v1.3–1.5 (overnight build)
+- [x] Launch checklist pass: legal pages, security.txt, CSP header, 29 self-contained error pages, maintenance switch, self-hosted fonts, a11y, attack + XSS tests
+- [x] Interview drill: on-device face model, random question, eye contact %, steadiness, smile, blink rate, tips, history
+- [x] Live posture coach verified on a real body video (was untested)
+- [x] Colour match: photo → dominant colour → palette verdict, contrast / family / neutral pairings, closet matches (offline, photo not saved)
+- [x] Install-app button (Android Chrome) on Home and in Settings
 
-## Phase 4 — Native
+## Phase 4 — Next
+- Real product results with images + live prices (needs a tiny proxy on Oracle server)
+- Lower-body / full-outfit try-on: blocked. CatVTON Space is down (20 Dec), Kolors has no public API. Option: self-host a try-on model on a GPU later
+- MediaPipe Face Mesh hair try-on overlay
+
+## Phase 5 — Native
 - Wrap with Capacitor → Android APK
 - Home Screen widget: today's look
 - Local notifications: workout + skincare reminders

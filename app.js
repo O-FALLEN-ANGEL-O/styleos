@@ -1,7 +1,7 @@
 // StyleOS. Vanilla ES module, no build step.
 // Keys live in localStorage on this device only. Images live in IndexedDB.
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0';
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
@@ -22,7 +22,7 @@ const DEFAULTS = {
   profile: { face: null, body: null },
   looks: [], saved: [], wardrobe: [], tryons: [],
   plan: null, checks: {}, skin: {}, moods: {}, chat: [], posture: [],
-  rates: [], wishlist: [], progress: [], weather: null, drills: [],
+  rates: [], wishlist: [], progress: [], weather: null, drills: [], colors: [],
   week: null, weekOcc: {}, pack: null,
   onboarded: false
 };
@@ -376,6 +376,56 @@ const todayPlan = () => {
 const scoreBar = (label, v, color) => `<div class="row"><span style="width:96px;font-size:13px">${esc(label)}</span><span class="bar"><span style="width:${clamp(v)}%;background:${color}"></span></span><span style="width:30px;text-align:right;font-weight:600;font-size:13px">${clamp(v)}</span></div>`;
 const list = (arr) => (arr || []).map((x) => `<li>${esc(x)}</li>`).join('');
 
+/* ---------- colour matcher (offline) ---------- */
+const NAMED = [['Black', '#111111'], ['Charcoal', '#36454F'], ['Grey', '#8E8E93'], ['White', '#F7F7F5'], ['Cream', '#EFE6D2'], ['Beige', '#D9C3A0'], ['Camel', '#C19A6B'], ['Tan', '#A0673A'], ['Brown', '#5C3A21'], ['Navy', '#1F2F4F'], ['Royal blue', '#2D5BD8'], ['Sky blue', '#9CC3E6'], ['Teal', '#1E7A7A'], ['Mint', '#A8E6CF'], ['Olive', '#6B7A3A'], ['Forest green', '#1F4D2B'], ['Sage', '#9CAF88'], ['Mustard', '#D1A23A'], ['Yellow', '#F2D541'], ['Orange', '#E8772E'], ['Rust', '#B5562B'], ['Red', '#C62E2E'], ['Maroon', '#6E1F2A'], ['Burgundy', '#7D2236'], ['Pink', '#F2A7BB'], ['Coral', '#F27D6B'], ['Lavender', '#B8A7FF'], ['Purple', '#6A3D9A'], ['Denim', '#3D5A80'], ['Khaki', '#B5A77A'], ['Ivory', '#FFFFF0'], ['Gold', '#D4AF37'], ['Silver', '#C0C0C8']];
+const NEUTRALS = ['White', 'Navy', 'Beige', 'Grey', 'Charcoal', 'Black', 'Denim'];
+const h2rgb = (h) => { h = hex(h).slice(1); if (h.length === 3) h = [...h].map((c) => c + c).join(''); const n = parseInt(h.slice(0, 6), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+const rgb2hex = (r, g, b) => '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('').toUpperCase();
+function rgb2hsl(r, g, b) { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; if (mx === mn) return [0, 0, l]; const d = mx - mn, s2 = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn); const h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return [h * 60, s2, l]; }
+function hsl2hex(h, s2, l) { h = ((h % 360) + 360) % 360 / 360; const q = l < 0.5 ? l * (1 + s2) : l + s2 - l * s2, p = 2 * l - q; const f = (t) => { t = (t + 1) % 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; }; return s2 === 0 ? rgb2hex(l * 255, l * 255, l * 255) : rgb2hex(f(h + 1 / 3) * 255, f(h) * 255, f(h - 1 / 3) * 255); }
+function rgb2lab(r, g, b) { const t = (c) => { c /= 255; return c > 0.04045 ? ((c + 0.055) / 1.055) ** 2.4 : c / 12.92; }; const [R, G, B] = [t(r), t(g), t(b)]; const x = (R * 0.4124 + G * 0.3576 + B * 0.1805) / 0.95047, y = R * 0.2126 + G * 0.7152 + B * 0.0722, z = (R * 0.0193 + G * 0.1192 + B * 0.9505) / 1.08883; const f = (v) => (v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116); return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))]; }
+const dE = (a, b) => { const A = rgb2lab(...h2rgb(a)), B = rgb2lab(...h2rgb(b)); return Math.hypot(A[0] - B[0], A[1] - B[1], A[2] - B[2]); };
+const nameOf = (h) => NAMED.reduce((best, n) => (dE(h, n[1]) < dE(h, best[1]) ? n : best), NAMED[0])[0];
+async function dominantColor(blob) {
+  const bmp = await createImageBitmap(blob); const c = document.createElement('canvas'); c.width = c.height = 64;
+  const side = Math.min(bmp.width, bmp.height) * 0.5;
+  c.getContext('2d').drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 64, 64);
+  const d = c.getContext('2d').getImageData(0, 0, 64, 64).data, px = [];
+  for (let i = 0; i < d.length; i += 4) px.push([d[i], d[i + 1], d[i + 2]]);
+  let cs = [px[0], px[1365], px[2730], px[4095]].map((p) => [...p]);
+  for (let it = 0; it < 8; it++) {
+    const sum = cs.map(() => [0, 0, 0, 0]);
+    for (const p of px) { let bi = 0, bd = 1e9; cs.forEach((q, k) => { const dd = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2; if (dd < bd) { bd = dd; bi = k; } }); const s3 = sum[bi]; s3[0] += p[0]; s3[1] += p[1]; s3[2] += p[2]; s3[3]++; }
+    cs = cs.map((q, k) => (sum[k][3] ? [sum[k][0] / sum[k][3], sum[k][1] / sum[k][3], sum[k][2] / sum[k][3], sum[k][3]] : [...q, 0]));
+  }
+  cs.sort((a, b) => b[3] - a[3]);
+  return rgb2hex(cs[0][0], cs[0][1], cs[0][2]);
+}
+function colorAdvice(hx) {
+  const [h, s2, l] = rgb2hsl(...h2rgb(hx)), nm = nameOf(hx), f = S.profile.face;
+  let verdict = 'Neutral-friendly: works with most palettes.', fit = 'ok';
+  if (f?.palette?.length) {
+    const near = Math.min(...f.palette.map((p) => dE(hx, hex(p.hex))));
+    const avoid = (f.avoid_colors || []).some((a) => String(a).toLowerCase().includes(nm.toLowerCase().split(' ').pop()));
+    if (avoid) { verdict = `${nm} is on your avoid list. Keep it away from your face (use it in trousers or shoes).`; fit = 'bad'; }
+    else if (near < 18) { verdict = `${nm} is in your palette. Wear it near your face.`; fit = 'great'; }
+    else if (near < 32) { verdict = `${nm} is close to your palette. Good choice.`; fit = 'good'; }
+    else { verdict = `${nm} is outside your palette. Pair it with one of your colours near the face.`; fit = 'meh'; }
+  }
+  const isNeutral = s2 < 0.18 || NEUTRALS.includes(nm);
+  const pairs = isNeutral
+    ? [['Your palette', ...(f?.palette || []).slice(0, 3).map((p) => [p.name, hex(p.hex)])], ['Neutrals', ...NEUTRALS.filter((n) => n !== nm).slice(0, 3).map((n) => [n, NAMED.find((x) => x[0] === n)[1]])]]
+    : [['Contrast', [nameOf(hsl2hex(h + 180, Math.min(s2, 0.55), 0.45)), hsl2hex(h + 180, Math.min(s2, 0.55), 0.45)]], ['Same family', [nameOf(hsl2hex(h + 28, s2, Math.min(0.75, l + 0.12))), hsl2hex(h + 28, s2, Math.min(0.75, l + 0.12))], [nameOf(hsl2hex(h - 28, s2, Math.max(0.2, l - 0.12))), hsl2hex(h - 28, s2, Math.max(0.2, l - 0.12))]], ['Safe neutrals', ...['White', 'Navy', 'Beige'].filter((n) => n !== nm).map((n) => [n, NAMED.find((x) => x[0] === n)[1]])]];
+  const closet = S.wardrobe.filter((w) => { const wh = hex(w.hex), [wh2, ws] = rgb2hsl(...h2rgb(wh)); if (ws < 0.18 || NEUTRALS.includes(nameOf(wh))) return true; const dh = Math.abs(((wh2 - h + 540) % 360) - 180); return dh < 35 || dh > 150; }).slice(0, 4).map((w) => w.name);
+  return { hex: hx, name: nm, verdict, fit, pairs, closet, date: today() };
+}
+
+/* ---------- install prompt ---------- */
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; if (['', '#home', '#settings'].includes(location.hash)) render(); });
+window.addEventListener('appinstalled', () => { installEvt = null; toast('StyleOS installed'); render(); });
+const standalone = () => matchMedia('(display-mode: standalone)').matches;
+
 /* ---------- views ---------- */
 const V = {};
 
@@ -429,6 +479,7 @@ V.home = () => {
       <span class="sic" style="background:var(--lime)">${I(IC.cam)}</span>
       <span class="col" style="gap:2px;flex:1;min-width:0"><b style="font-size:14px">Rate my fit</b><span class="small muted">${S.rates[0] ? `Last ${clamp(S.rates[0].score)} · ${esc(S.rates[0].verdict)}` : 'Snap what you wear, get a score and fixes'}</span></span>
     </a>
+    ${installEvt && !standalone() ? `<button class="srow" style="width:100%;background:none;border:none;border-bottom:1px solid var(--line2);text-align:left;padding:0" data-act="install"><span class="sic" style="background:var(--text)">${I(IC.dl)}</span><span class="col" style="gap:2px;flex:1"><b style="font-size:14px">Install StyleOS</b><span class="small muted">Full screen, home-screen icon, works offline</span></span></button>` : ''}
     <a href="#fit" data-act="openCoach" class="srow">
       <span class="sic" style="background:var(--lav)">${I(IC.chat)}</span>
       <span class="col" style="gap:2px;flex:1;min-width:0"><b style="font-size:14px">Talk to your coach</b><span class="small muted">Confidence, interviews, body language</span></span>
@@ -641,6 +692,20 @@ V.glow = () => {
     ${(f.grooming_tips || []).length ? `<ul class="small muted" style="margin:0;padding-left:18px">${list(f.grooming_tips)}</ul>` : ''}
   </section>` : `
   <div class="empty"><span style="color:var(--lime)">${I(IC.face, 40)}</span><b>Scan your face</b><span class="muted">Selfie in daylight, hair off forehead. Get face shape, colours, 3 hairstyles and a skin routine.</span><button class="btn primary" data-act="scanFace">${I(IC.cam)} Take or choose selfie</button></div>`}
+  <section class="card">
+    <div class="row between"><h2>Colour match</h2><span class="badge">Offline</span></div>
+    <span class="muted">Photo of a shirt, fabric or anything in a shop. Find its colour, check it against your palette, see what pairs with it. The photo is not saved.</span>
+    <button class="btn primary" data-act="colorCheck">${I(IC.cam)} Check a colour</button>
+    ${S.colors[0] ? (() => { const c = S.colors[0]; return `
+    <div class="row" style="gap:12px;border-top:1px solid var(--line2);padding-top:12px">
+      <span style="width:64px;height:64px;border-radius:18px;background:${hex(c.hex)};flex:none;border:1px solid var(--line)"></span>
+      <div class="col" style="gap:2px;flex:1"><b style="font-size:17px">${esc(c.name)}</b><span class="small muted">${esc(c.hex)}</span><span class="badge ${c.fit === 'great' || c.fit === 'good' ? 'lime' : ''}" style="align-self:flex-start;${c.fit === 'bad' ? 'background:var(--warn)' : ''}">${{ great: 'Your colour', good: 'Close match', meh: 'Pair carefully', bad: 'Avoid near face', ok: 'Neutral' }[c.fit] || 'Checked'}</span></div>
+    </div>
+    <span class="small">${esc(c.verdict)}</span>
+    ${c.pairs.map(([label, ...xs]) => xs.length ? `<span class="label">${esc(label)}</span><div class="row" style="flex-wrap:wrap;gap:6px">${xs.map(([n, h]) => `<span class="wk-it"><span class="dot" style="background:${hex(h)}"></span>${esc(n)}</span>`).join('')}</div>` : '').join('')}
+    ${c.closet.length ? `<span class="label">From your closet</span><span class="small">${esc(c.closet.join(', '))}</span>` : ''}
+    ${S.colors.length > 1 ? `<div class="row" style="gap:6px;flex-wrap:wrap">${S.colors.slice(1, 9).map((x) => `<span class="dot" title="${esc(x.name)}" style="width:22px;height:22px;border-radius:8px;background:${hex(x.hex)}"></span>`).join('')}</div>` : ''}`; })() : ''}
+  </section>
   <h2 style="margin-top:6px">Body &amp; fit</h2>
   ${b ? `
   <section class="card"><div class="row between"><b>${esc(b.body_shape)}</b><button class="btn sm" data-act="scanBody">Rescan</button></div>
@@ -760,6 +825,7 @@ V.settings = () => {
     <span class="small muted">Everything stays on this phone. Photos are sent to Gemini (Google) and the try-on Space only when you run a scan or try-on. Free-tier Gemini inputs may be used by Google to improve products.</span>
     <div class="row"><button class="btn sm flex1" data-act="export">Export</button><button class="btn sm flex1" data-act="import">Import</button></div>
     <button class="btn sm danger" data-act="wipe">Delete all data on this phone</button>
+    ${installEvt && !standalone() ? '<button class="btn sm" data-act="install">Install StyleOS app</button>' : standalone() ? '<span class="small muted">Installed as an app ✓</span>' : '<span class="small muted">To install: Chrome menu → Add to Home screen</span>'}
   </section>
   <p class="small muted" style="text-align:center"><a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a> · <a href="mailto:contact@praxel.space">contact@praxel.space</a><br>StyleOS ${VERSION} · © ${new Date().getFullYear()} Prajwal DL</p>`;
 };
@@ -872,6 +938,14 @@ const A = {
     await idb.del(x.key); S.progress.splice(i, 1); save(); render();
   },
   liveStart() { startLive('posture'); },
+  async install() { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch {} installEvt = null; render(); },
+  async colorCheck() {
+    const f = await pickFile(); if (!f) return;
+    await run('Reading the colour…', async () => {
+      const hx = await dominantColor(await toJpeg(f, 512));
+      S.colors.unshift(colorAdvice(hx)); S.colors = S.colors.slice(0, 12); save(); render();
+    });
+  },
   interviewStart() { startLive('interview'); },
   liveStop() { finishLive(true); },
   seg(el) { UI.seg = el.dataset.v; render(); },

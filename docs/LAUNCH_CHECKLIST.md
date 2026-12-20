@@ -1,4 +1,4 @@
-# StyleOS — Launch checklist (v1.3.0, 20 Dec 2026)
+# StyleOS — Launch checklist (v1.5.0, 20 Dec 2026)
 
 Personal-use PWA. Static files on Vercel, no accounts, no server database, no payments.
 ✅ done · ➖ not applicable (reason) · ⏳ open (owner, reason)
@@ -13,7 +13,7 @@ Checked against the code, a local build and the live site (`curl` headers, brows
 - ➖ Marketing consent: no marketing, no email collection.
 - ✅ Retention: on device until user deletes; caps enforced in code (ratings 20, posture 30, chat 60, looks 20).
 - ✅ Deletion + export: Settings → Delete all / Export (export excludes keys and photos).
-- ✅ Subprocessors listed in privacy.html: Google Gemini, Hugging Face Space, Open-Meteo, jsDelivr, Google Cloud Storage (pose model), Vercel.
+- ✅ Subprocessors listed in privacy.html: Google Gemini, Hugging Face Space, Open-Meteo, jsDelivr, Google Cloud Storage (pose + face models), Vercel.
 - ⏳ DPAs: none signed (owner). Not needed for personal use; revisit before any public launch.
 - ✅ `/.well-known/security.txt` (Contact, Expires 2027-12-20) + security section in privacy.html.
 - ✅ Breach procedure stated (notify users + CERT-In). No server data, so exposure is per device.
@@ -58,12 +58,14 @@ Checked against the code, a local build and the live site (`curl` headers, brows
 | Maintenance switch: off passes; on → 503 + Retry-After; wrong key 503; right key sets HttpOnly cookie; forged cookie 503 | ✅ |
 | Keys in shipped code | ✅ none |
 | Stored XSS in every stored field, 13 screens | ✅ no execution, no injected elements |
+| Camera features (posture, interview) | ✅ frames processed on device only; camera stops on Stop / Escape / app hidden |
 ➖ No accounts → IDOR, CSRF, session reuse, enumeration, lockout tests don't apply.
 
 ## 3. Performance
 - ✅ Lighthouse mobile (local, no compression): Performance 93 → render-blocking Google Fonts removed (fonts self-hosted + preloaded), Accessibility 100, Best Practices 100.
 - ✅ Vercel CDN with Brotli; fonts cached 1 year immutable; app shell cached by service worker.
-- ✅ Heavy libraries lazy-loaded only on use (try-on client, pose model ~6 MB lite).
+- ✅ Heavy libraries lazy-loaded only on use (try-on client, pose model ~6 MB, face model ~4 MB).
+- ✅ Colour match runs offline on a 64 px sample; the photo is discarded.
 - ✅ Images resized on device; weather cached 30 min; skeleton while weather loads.
 - ➖ Minify/bundle: no build step by design (Vercel compresses; app.js ~30 KB brotli).
 

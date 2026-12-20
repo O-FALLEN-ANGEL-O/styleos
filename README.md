@@ -1,4 +1,4 @@
-# StyleOS — v1.2.0
+# StyleOS — v1.5.0
 
 Personal AI stylist PWA. Static files. Runs on your phone with your own free Gemini key.
 
@@ -35,7 +35,18 @@ Then on the phone in Chrome: menu → **Add to Home screen** / **Install app**.
 - Style → Lab → tap ♡ Wish on items → Saved shows wishlist, tick bought
 - Fit → Posture → Start live coach → allow camera → 30 s drill, live cues
 - Fit → Progress → add photos → first vs latest
-- Visit `/anything-missing` → custom 404
+- Fit → Posture → Start interview drill → answer the question looking at the lens
+- Glow → Colour match → photo of a shirt
+- Home → Install StyleOS (when Chrome offers it)
+- Visit `/anything-missing` → custom 404; `/errors/` lists every error page
+
+## Tests
+- `node scripts/security/attack.cjs [url]` — headers, secret files, error pages, maintenance switch
+- `python3 scripts/security/xss_overflow_test.py [url]` — stored XSS + 360 px overflow on 13 screens
+- `python3 scripts/build-errors.py` — rebuild all error pages from the catalog
+
+## Maintenance mode
+Vercel → Settings → Environment Variables: `MAINTENANCE=1`, `MAINTENANCE_BYPASS=<secret>`, then redeploy. Open `/?bypass=<secret>` to get in.
 
 ## Files
 - `index.html` shell + styles · `app.js` all logic · `sw.js` offline cache
