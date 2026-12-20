@@ -13,16 +13,20 @@
 - [x] Coach chat + mood check-in + helpline guard
 - [x] Animated error pages, human-verification page, loading screens
 
-## Phase 2 — Better data
-- Real product results with images + live prices (affiliate APIs or a tiny proxy on Oracle server)
-- Lower-body / full-outfit try-on (needs a different try-on model)
-- Weather API for auto occasion + fabric choice
-- Progress photos timeline (on device)
+## Phase 2 — Smarter, still free (this build, v1.1.0)
+- [x] Live weather (Open-Meteo, no key) on Home and fed into every outfit
+- [x] Rate my fit: snap outfit → score, works, fixes, swap suggestions with shop links, history
+- [x] Wishlist / shopping list from any outfit item, mark bought, total left
+- [x] Live posture coach: MediaPipe Pose on device, 30 s drill, live cues, skeleton, saved score
+- [x] Posture score trend chart (live + photo checks)
+- [x] Progress photos timeline with first-vs-latest compare (on device only)
 
-## Phase 3 — Live camera
-- MediaPipe Pose live posture coach (on device, no upload)
+## Phase 3 — Next
+- Real product results with images + live prices (needs a tiny proxy on Oracle server)
+- Lower-body / full-outfit try-on (different try-on Space)
 - MediaPipe Face Mesh hair try-on overlay
-- Body-language video drill with live feedback
+- Body-language video drill (eye contact, gestures) with live feedback
+- Weekly outfit planner from wardrobe + weather forecast
 
 ## Phase 4 — Native
 - Wrap with Capacitor → Android APK

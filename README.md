@@ -1,4 +1,4 @@
-# StyleOS — Phase 1
+# StyleOS — Phase 2 (v1.1.0)
 
 Personal AI stylist PWA. Static files. Runs on your phone with your own free Gemini key.
 
@@ -26,6 +26,11 @@ Then on the phone in Chrome: menu → **Add to Home screen** / **Install app**.
 - Fit → Posture → photo → score + drills
 - Fit → Coach → chat; Home → mood
 - Settings → Export / Import / Delete all
+- Home → weather line shows (city from Settings)
+- Style → Rate → snap outfit → score + fixes + swaps
+- Style → Lab → tap ♡ Wish on items → Saved shows wishlist, tick bought
+- Fit → Posture → Start live coach → allow camera → 30 s drill, live cues
+- Fit → Progress → add photos → first vs latest
 - Visit `/anything-missing` → custom 404
 
 ## Files

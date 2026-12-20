@@ -1,7 +1,9 @@
-// StyleOS — Phase 1. Vanilla ES module, no build step.
+// StyleOS — Phase 2. Vanilla ES module, no build step.
 // Keys live in localStorage on this device only. Images live in IndexedDB.
 
-const VERSION = '1.0.0-phase1';
+const VERSION = '1.1.0-phase2';
+const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0';
+const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const G = 'https://generativelanguage.googleapis.com/v1beta';
 const GRADIO = 'https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js';
 const KEY = 'styleos.v1';
@@ -19,6 +21,7 @@ const DEFAULTS = {
   profile: { face: null, body: null },
   looks: [], saved: [], wardrobe: [], tryons: [],
   plan: null, checks: {}, skin: {}, moods: {}, chat: [], posture: [],
+  rates: [], wishlist: [], progress: [], weather: null,
   onboarded: false
 };
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -164,6 +167,22 @@ function profileText() {
   ].filter(Boolean).join('\n');
 }
 
+/* ---------- weather (Open-Meteo, free, no key) ---------- */
+const WX = (c) => (c === 0 ? 'Clear' : c <= 3 ? 'Cloudy' : c <= 48 ? 'Foggy' : c <= 67 ? 'Rain' : c <= 77 ? 'Cold' : c <= 82 ? 'Showers' : 'Storm');
+const wxText = () => { const w = S.weather; return w ? `${w.t}°C now, max ${w.max}°C, ${WX(w.code)}, humidity ${w.rh}%, rain chance ${w.rain}%` : ''; };
+async function getWeather(force) {
+  const w = S.weather;
+  if (!force && w && Date.now() - w.at < 3600e3 && w.city === S.settings.city) return false;
+  try {
+    const g = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(S.settings.city)}&count=1`)).json();
+    const p = g.results?.[0]; if (!p) return false;
+    const f = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&current=temperature_2m,relative_humidity_2m,weather_code&daily=precipitation_probability_max,temperature_2m_max&timezone=auto&forecast_days=1`)).json();
+    if (!f.current) return false;
+    S.weather = { city: S.settings.city, at: Date.now(), t: Math.round(f.current.temperature_2m), rh: Math.round(f.current.relative_humidity_2m), code: f.current.weather_code, rain: f.daily?.precipitation_probability_max?.[0] ?? 0, max: Math.round(f.daily?.temperature_2m_max?.[0] ?? f.current.temperature_2m) };
+    save(); return true;
+  } catch { return false; }
+}
+
 /* ---------- prompts ---------- */
 const P = {
   face: () => `You are a professional men's and women's grooming stylist. Look at this selfie. Return JSON only:
@@ -176,8 +195,8 @@ Rules: no weight, beauty or body-shaming words. body_shape in tailoring terms (e
 Profile:
 ${profileText()}
 ${wardrobe ? `Prefer these items the user owns (mark from_wardrobe true when used):\n${wardrobe}` : ''}
-Extra notes: ${notes || 'none'}.
-Include every piece: top, bottom, footwear, and the right accessories (jewellery, watch, belt, eyewear, bag). For Riding include helmet, jacket, gloves, boots. For Wedding include Indian or Indo-western options and jewellery. Consider humid coastal weather.
+Weather today: ${wxText() || 'humid coastal, warm'}.\nExtra notes: ${notes || 'none'}.
+Include every piece: top, bottom, footwear, and the right accessories (jewellery, watch, belt, eyewear, bag). For Riding include helmet, jacket, gloves, boots. For Wedding include Indian or Indo-western options and jewellery. Choose fabrics and layers for that weather (rain → quick-dry, dark bottoms, no suede).
 Prices: realistic Indian online prices (Amazon.in, Flipkart, Myntra) in INR, total within budget where possible.
 Return JSON only:
 {"title":"","why":"","items":[{"category":"","name":"","color_name":"","hex":"#RRGGBB","price_inr":0,"query":"search words for shopping site","from_wardrobe":false}],"tips":["",""]}`,
@@ -187,6 +206,13 @@ Return JSON only:
 Safe, beginner-friendly progression, no extreme diets. Rest days included to make 7 days.
 Return JSON only: {"title":"","weekly":[{"day":"Mon","focus":"","minutes":0,"moves":[{"name":"","sets":""}]}],"notes":[""]}
 Days Mon to Sun in order. Rest days have focus "Rest" and moves like light walk or stretching.`,
+  rate: (occ) => `You are a personal stylist. Rate the outfit in this photo for occasion: ${occ}.
+Profile:
+${profileText()}
+Weather: ${wxText() || 'warm, humid'}.
+Judge only clothes: colour harmony, fit, proportions, footwear, accessories, occasion match, weather match. Never judge face or body.
+Return JSON only: {"score":0,"verdict":"one line","works":["",""],"fix":["",""],"swaps":[{"item":"what to buy or swap","query":"shopping search words"}]}
+score 0-100. 2-3 works, 2-3 fixes, 1-3 swaps.`,
   posture: () => `You are a body-language and posture coach. Look at this photo of a person standing or sitting. Return JSON only:
 {"score":0,"observations":[""],"drills":[""]}
 score 0-100 for posture and open body language only. 3 observations, 3 short drills. Kind, specific, no looks judgement.`
@@ -242,9 +268,9 @@ const IC = {
 };
 const TABS = [['home', 'Home', IC.home], ['style', 'Style', IC.hanger], ['tryon', 'Try-on', IC.spark], ['glow', 'Glow', IC.face], ['fit', 'Fit', IC.dumb]];
 const navHTML = (t) => TABS.map(([id, label, ic]) => `<a href="#${id}" class="${t === id ? 'on' : ''}" ${t === id ? 'aria-current="page"' : ''}>${I(ic)}${label}</a>`).join('');
-const shopLinks = (q) => {
+const shopLinks = (q, extra = '') => {
   const e = encodeURIComponent(q);
-  return `<div class="shop"><a href="https://www.amazon.in/s?k=${e}" target="_blank" rel="noopener noreferrer">Amazon</a><a href="https://www.flipkart.com/search?q=${e}" target="_blank" rel="noopener noreferrer">Flipkart</a><a href="https://www.myntra.com/${encodeURIComponent(q.trim().toLowerCase().replace(/\s+/g, '-'))}" target="_blank" rel="noopener noreferrer">Myntra</a><a href="https://www.google.com/search?tbm=shop&q=${e}" target="_blank" rel="noopener noreferrer">Google</a></div>`;
+  return `<div class="shop"><a href="https://www.amazon.in/s?k=${e}" target="_blank" rel="noopener noreferrer">Amazon</a><a href="https://www.flipkart.com/search?q=${e}" target="_blank" rel="noopener noreferrer">Flipkart</a><a href="https://www.myntra.com/${encodeURIComponent(q.trim().toLowerCase().replace(/\s+/g, '-'))}" target="_blank" rel="noopener noreferrer">Myntra</a><a href="https://www.google.com/search?tbm=shop&q=${e}" target="_blank" rel="noopener noreferrer">Google</a>${extra}</div>`;
 };
 const OCC = ['Office', 'Casual', 'Outdoor', 'Riding', 'Wedding', 'Party', 'Gym', 'Travel', 'Indoor'];
 const lookTotal = (l) => (l.items || []).reduce((s, i) => s + (i.from_wardrobe ? 0 : Number(i.price_inr) || 0), 0);
@@ -294,7 +320,7 @@ V.home = () => {
   const hello = new Date().getHours() < 12 ? 'Morning' : new Date().getHours() < 17 ? 'Afternoon' : 'Evening';
   return `
   <div class="row between">
-    <div><div class="muted">${esc(new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${esc(s.city)}</div><h1>${hello}${s.name ? ', ' + esc(s.name) : ''}</h1></div>
+    <div><div class="muted">${esc(new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${esc(s.city)}${S.weather ? ` · ${S.weather.t}° ${WX(S.weather.code)} · rain ${S.weather.rain}%` : ''}</div><h1>${hello}${s.name ? ', ' + esc(s.name) : ''}</h1></div>
     <a href="#settings" class="btn sm" aria-label="Settings" style="width:44px;height:44px;padding:0;border-radius:22px">${I(IC.gear)}</a>
   </div>
   ${l ? `
@@ -314,13 +340,17 @@ V.home = () => {
   <a href="#fit" data-act="openCoach" class="card" style="flex-direction:row;align-items:center;text-decoration:none;color:inherit">
     <span style="width:40px;height:40px;border-radius:20px;background:var(--lav);color:#0E0E10;display:flex;align-items:center;justify-content:center;flex:none">${I(IC.chat)}</span>
     <span class="col" style="gap:2px"><b style="font-size:14px">Talk to your coach</b><span class="small muted">Confidence, interviews, body language</span></span>
+  </a>
+  <a href="#style" data-act="openRate" class="card" style="flex-direction:row;align-items:center;text-decoration:none;color:inherit">
+    <span style="width:40px;height:40px;border-radius:20px;background:var(--lime);color:#0E0E10;display:flex;align-items:center;justify-content:center;flex:none">${I(IC.cam)}</span>
+    <span class="col" style="gap:2px"><b style="font-size:14px">Rate my fit</b><span class="small muted">${S.rates[0] ? `Last: ${clamp(S.rates[0].score)} · ${esc(S.rates[0].verdict)}` : 'Snap what you wear, get a score and fixes'}</span></span>
   </a>`;
 };
 
 V.style = () => `
   <div class="row between"><h1>Outfit Lab</h1><span class="badge">Budget ${inr(S.settings.budget)}</span></div>
-  <div class="seg" role="tablist">${[['lab', 'Lab'], ['wardrobe', 'Wardrobe'], ['saved', 'Saved']].map(([k, l]) => `<button role="tab" aria-selected="${UI.seg === k}" class="${UI.seg === k ? 'on' : ''}" data-act="seg" data-v="${k}">${l}</button>`).join('')}</div>
-  ${UI.seg === 'lab' ? V.lab() : UI.seg === 'wardrobe' ? V.wardrobe() : V.saved()}`;
+  <div class="seg" role="tablist">${[['lab', 'Lab'], ['rate', 'Rate'], ['wardrobe', 'Closet'], ['saved', 'Saved']].map(([k, l]) => `<button role="tab" aria-selected="${UI.seg === k}" class="${UI.seg === k ? 'on' : ''}" data-act="seg" data-v="${k}">${l}</button>`).join('')}</div>
+  ${UI.seg === 'lab' ? V.lab() : UI.seg === 'rate' ? V.rate() : UI.seg === 'wardrobe' ? V.wardrobe() : V.saved()}`;
 
 V.lookCard = (l, idx, savedMode) => `
   <section class="card">
@@ -332,7 +362,7 @@ V.lookCard = (l, idx, savedMode) => `
         <div style="flex:1;min-width:0">
           <div class="row between"><b style="font-size:14px">${esc(i.name)}</b><b style="font-size:14px">${i.from_wardrobe ? '<span class="badge">Yours</span>' : inr(i.price_inr)}</b></div>
           <div class="small muted">${esc(i.category)} · ${esc(i.color_name)}</div>
-          ${i.from_wardrobe ? '' : shopLinks(i.query || i.name)}
+          ${i.from_wardrobe ? '' : shopLinks(i.query || i.name, `<button class="wish ${S.wishlist.some((w) => w.name === i.name) ? 'on' : ''}" data-act="wish" data-src="${savedMode ? 'saved' : 'look'}" data-l="${savedMode ? idx : 0}" data-i="${(l.items || []).indexOf(i)}" aria-label="Add ${esc(i.name)} to wishlist" aria-pressed="${S.wishlist.some((w) => w.name === i.name)}">♡ Wish</button>`)}
         </div>
       </div>`).join('')}</div>
     <div class="row between" style="border-top:1px solid var(--line2);padding-top:10px"><span class="muted">Total · approx prices</span><span style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700">${inr(lookTotal(l))}</span></div>
@@ -358,7 +388,48 @@ V.wardrobe = () => `
       <div class="ga"><button class="btn sm primary flex1" data-act="garmFromW" data-i="${i}">Try on</button><button class="btn sm" aria-label="Delete ${esc(w.name)}" data-act="delItem" data-i="${i}">${I(IC.trash, 16)}</button></div>
     </div>`).join('')}</div>` : `<div class="empty"><span class="muted">Photograph your clothes. AI tags them, and Outfit Lab can mix them in.</span></div>`}`;
 
-V.saved = () => S.saved.length ? S.saved.map((l, i) => V.lookCard(l, i, true)).join('') : `<div class="empty"><span class="muted">Saved looks show here.</span></div>`;
+V.saved = () => {
+  const open = S.wishlist.filter((w) => !w.done);
+  const wish = S.wishlist.length ? `
+  <section class="card">
+    <div class="row between"><h2>Wishlist</h2><span class="badge lime">${inr(open.reduce((s, w) => s + (Number(w.price_inr) || 0), 0))} left</span></div>
+    <div>${S.wishlist.map((w, i) => `
+      <div class="item">
+        <button class="box ${w.done ? 'on' : ''}" style="background:${w.done ? 'var(--lime)' : 'transparent'}" data-act="wishDone" data-i="${i}" aria-label="Mark ${esc(w.name)} bought" aria-pressed="${!!w.done}">${w.done ? I(IC.check, 14) : ''}</button>
+        <span class="tile" style="background:${hex(w.hex)};width:32px;height:32px;border-radius:10px"></span>
+        <div style="flex:1;min-width:0;${w.done ? 'opacity:.55' : ''}">
+          <div class="row between"><b style="font-size:14px">${esc(w.name)}</b><b style="font-size:14px">${inr(w.price_inr)}</b></div>
+          ${w.done ? '<span class="small muted">Bought</span>' : shopLinks(w.query || w.name, `<button class="wish" data-act="wishDel" data-i="${i}" aria-label="Remove ${esc(w.name)}">Remove</button>`)}
+        </div>
+      </div>`).join('')}</div>
+  </section>` : '';
+  const looks = S.saved.length ? S.saved.map((l, i) => V.lookCard(l, i, true)).join('') : `<div class="empty"><span class="muted">Saved looks show here. Tap ♡ Wish on any item to build a shopping list.</span></div>`;
+  return wish + looks;
+};
+
+V.rate = () => {
+  const r = S.rates[0];
+  return `
+  <div class="chips" role="group" aria-label="Occasion">${OCC.map((o) => `<button class="chip ${UI.occ === o ? 'on' : ''}" aria-pressed="${UI.occ === o}" data-act="occ" data-v="${o}">${o}</button>`).join('')}</div>
+  <button class="btn primary" data-act="rateFit">${I(IC.cam)} Snap outfit for ${esc(UI.occ)}</button>
+  <p class="small muted" style="margin:0">Full-length mirror selfie works best. Scores the clothes, not you.</p>
+  ${r ? `
+  <section class="card">
+    <div class="row" style="gap:14px;align-items:flex-start">
+      <img data-blob="${esc(r.key)}" alt="Rated outfit" style="width:96px;aspect-ratio:3/4;object-fit:cover;border-radius:16px;background:#22222A;flex:none">
+      <div class="col" style="gap:6px;flex:1">
+        <span class="label">${esc(r.occasion)} · ${esc(r.date)}</span>
+        <span class="big">${clamp(r.score)}</span>
+        <span class="bar"><span style="width:${clamp(r.score)}%;background:${r.score >= 75 ? 'var(--lime)' : r.score >= 55 ? 'var(--lav)' : 'var(--warn)'}"></span></span>
+        <b style="font-size:14px">${esc(r.verdict)}</b>
+      </div>
+    </div>
+    <span class="label">Works</span><ul class="small" style="margin:0;padding-left:18px">${list(r.works)}</ul>
+    <span class="label">Fix</span><ul class="small" style="margin:0;padding-left:18px">${list(r.fix)}</ul>
+    ${(r.swaps || []).map((x) => `<div class="item"><div style="flex:1"><b style="font-size:14px">${esc(x.item)}</b>${shopLinks(x.query || x.item)}</div></div>`).join('')}
+  </section>` : `<div class="empty"><span class="muted">No ratings yet.</span></div>`}
+  ${S.rates.length > 1 ? `<h3>History</h3><div class="row" style="overflow-x:auto;gap:8px;padding-bottom:4px">${S.rates.slice(1, 12).map((x) => `<div class="col" style="gap:4px;align-items:center;flex:none"><img data-blob="${esc(x.key)}" alt="Past outfit" style="width:64px;height:84px;object-fit:cover;border-radius:12px;background:#22222A"><span class="small">${clamp(x.score)}</span></div>`).join('')}</div>` : ''}`;
+};
 
 V.tryon = () => `
   <div class="row between"><h1>Try-on</h1><span class="badge">Free HF Space</span></div>
@@ -417,8 +488,8 @@ V.glow = () => {
 
 V.fit = () => `
   <h1>Fit &amp; Coach</h1>
-  <div class="seg" role="tablist">${[['plan', 'Plan'], ['posture', 'Posture'], ['coach', 'Coach']].map(([k, l]) => `<button role="tab" aria-selected="${UI.fitSeg === k}" class="${UI.fitSeg === k ? 'on' : ''}" data-act="fitSeg" data-v="${k}">${l}</button>`).join('')}</div>
-  ${UI.fitSeg === 'plan' ? V.plan() : UI.fitSeg === 'posture' ? V.posture() : V.coach()}`;
+  <div class="seg" role="tablist">${[['plan', 'Plan'], ['posture', 'Posture'], ['progress', 'Progress'], ['coach', 'Coach']].map(([k, l]) => `<button role="tab" aria-selected="${UI.fitSeg === k}" class="${UI.fitSeg === k ? 'on' : ''}" data-act="fitSeg" data-v="${k}">${l}</button>`).join('')}</div>
+  ${UI.fitSeg === 'plan' ? V.plan() : UI.fitSeg === 'posture' ? V.posture() : UI.fitSeg === 'progress' ? V.progress() : V.coach()}`;
 
 V.plan = () => {
   if (!S.plan) return `
@@ -449,12 +520,28 @@ V.plan = () => {
 };
 
 V.posture = () => `
-  <div class="card"><b>Posture &amp; body-language check</b><span class="muted">Stand side-on or face camera, relaxed. Get a score and 3 drills. Live camera coach comes in Phase 3.</span><button class="btn primary" data-act="postureCheck">${I(IC.cam)} Choose photo</button></div>
+  <section class="card hero">
+    <span class="eyebrow">Live coach · on-device</span>
+    <h2 style="font-size:22px">30-second posture drill</h2>
+    <p style="margin:0;font-size:14px">Prop the phone at chest height, step back till shoulders and hips show. Camera stays on your phone, nothing is uploaded.</p>
+    <button class="btn dark" data-act="liveStart">${I(IC.cam)} Start live coach</button>
+  </section>
+  <div class="card"><b>Photo check (AI)</b><span class="muted">Upload a standing photo. Gemini gives a score and 3 drills.</span><button class="btn" data-act="postureCheck">${I(IC.cam)} Choose photo</button></div>
+  ${S.posture.length > 1 ? `<section class="card"><span class="label">Score trend</span><div class="row" style="align-items:flex-end;gap:6px;height:80px">${S.posture.slice(0, 14).reverse().map((p) => `<span title="${esc(p.date)}: ${clamp(p.score)}" style="flex:1;height:${Math.max(6, clamp(p.score) * 0.8)}px;background:${p.live ? 'var(--lime)' : 'var(--lav)'};border-radius:4px"></span>`).join('')}</div><span class="small muted">Lime: live drill · Lavender: photo check</span></section>` : ''}
   ${S.posture.length ? S.posture.slice(0, 5).map((p, i) => `
   <section class="card">
     <div class="row between"><span class="label">${esc(p.date)}</span><span class="badge ${i === 0 ? 'lime' : ''}">Score ${clamp(p.score)}</span></div>
     ${i === 0 ? `<span class="label">Seen</span><ul class="small" style="margin:0;padding-left:18px">${list(p.observations)}</ul><span class="label">Drills</span><ul class="small" style="margin:0;padding-left:18px">${list(p.drills)}</ul>` : ''}
   </section>`).join('') : ''}`;
+
+V.progress = () => {
+  const p = S.progress, first = p[p.length - 1], last = p[0];
+  return `
+  <div class="card"><b>Progress photos</b><span class="muted">Same spot, same light, fitted clothes. Stored only on this phone, never uploaded.</span><button class="btn primary" data-act="addProgress">${I(IC.plus)} Add today's photo</button></div>
+  ${p.length >= 2 ? `<section class="card"><span class="label">First vs latest · ${((d) => `${d} day${d === 1 ? '' : 's'}`)(Math.max(1, Math.round((new Date(last.date) - new Date(first.date)) / 864e5)))}</span>
+    <div class="grid2"><div class="col"><img data-blob="${esc(first.key)}" alt="First progress photo" style="width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:16px;background:#22222A"><span class="small muted">${esc(first.date)}</span></div><div class="col"><img data-blob="${esc(last.key)}" alt="Latest progress photo" style="width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:16px;background:#22222A"><span class="small muted">${esc(last.date)}</span></div></div></section>` : ''}
+  ${p.length ? `<div class="gallery">${p.map((x, i) => `<div class="g"><img data-blob="${esc(x.key)}" alt="Progress ${esc(x.date)}"><div style="position:absolute;left:8px;top:8px" class="badge">${esc(x.date)}</div><div class="ga"><button class="btn sm" style="margin-left:auto" aria-label="Delete photo ${esc(x.date)}" data-act="delProgress" data-i="${i}">${I(IC.trash, 16)}</button></div></div>`).join('')}</div>` : `<div class="empty"><span class="muted">Your timeline starts with one photo.</span></div>`}`;
+};
 
 V.coach = () => `
   <section class="card" style="gap:10px">
@@ -502,7 +589,7 @@ V.settings = () => {
 function render() {
   let t = location.hash.slice(1) || 'home';
   if (!S.onboarded) t = 'onboard';
-  if (!V[t] || ['lab', 'wardrobe', 'saved', 'plan', 'posture', 'coach', 'lookCard'].includes(t)) t = 'home';
+  if (!V[t] || ['lab', 'wardrobe', 'saved', 'plan', 'posture', 'coach', 'lookCard', 'rate', 'progress'].includes(t)) t = 'home';
   $('#view').innerHTML = V[t]();
   $('#nav').innerHTML = t === 'onboard' ? '' : navHTML(t);
   $('#nav').hidden = t === 'onboard';
@@ -525,6 +612,42 @@ const A = {
   skipOnboard() { S.onboarded = true; save(); location.hash = 'home'; render(); },
   mood(el) { S.moods[today()] = el.dataset.v; save(); render(); toast(el.dataset.v === 'Low' ? 'Thanks for sharing. Coach is here if you want to talk.' : 'Logged.'); },
   openCoach() { UI.fitSeg = 'coach'; },
+  openRate() { UI.seg = 'rate'; },
+  async rateFit() {
+    const key = 'rate_' + Date.now();
+    const img = await addPhoto(key, 1024);
+    if (!img) return;
+    await run('Rating your fit…', async () => {
+      try {
+        const r = await gemini({ prompt: P.rate(UI.occ), images: [img] });
+        S.rates.unshift({ key, date: today(), occasion: UI.occ, score: r.score, verdict: r.verdict || '', works: r.works || [], fix: r.fix || [], swaps: r.swaps || [] });
+        const old = S.rates.splice(20); old.forEach((x) => idb.del(x.key));
+        save(); render();
+      } catch (e) { idb.del(key); throw e; }
+    });
+  },
+  wish(el) {
+    const l = el.dataset.src === 'saved' ? S.saved[Number(el.dataset.l)] : S.looks[0];
+    const it = l?.items?.[Number(el.dataset.i)]; if (!it) return;
+    const at = S.wishlist.findIndex((w) => w.name === it.name);
+    if (at >= 0) { S.wishlist.splice(at, 1); toast('Removed from wishlist'); }
+    else { S.wishlist.unshift({ id: Date.now(), name: it.name, category: it.category, hex: it.hex, price_inr: it.price_inr, query: it.query || it.name, done: false }); toast('Added to wishlist'); }
+    save(); render();
+  },
+  wishDone(el) { const w = S.wishlist[Number(el.dataset.i)]; if (w) { w.done = !w.done; save(); render(); } },
+  wishDel(el) { S.wishlist.splice(Number(el.dataset.i), 1); save(); render(); },
+  async addProgress() {
+    const key = 'prog_' + Date.now();
+    if (!(await addPhoto(key, 1200))) return;
+    S.progress.unshift({ key, date: today() }); save(); render(); toast('Saved on this phone');
+  },
+  async delProgress(el) {
+    const i = Number(el.dataset.i), x = S.progress[i];
+    if (!x || !confirm(`Delete photo from ${x.date}?`)) return;
+    await idb.del(x.key); S.progress.splice(i, 1); save(); render();
+  },
+  liveStart() { startLive(); },
+  liveStop() { finishLive(true); },
   seg(el) { UI.seg = el.dataset.v; render(); },
   fitSeg(el) { UI.fitSeg = el.dataset.v; render(); },
   occ(el) { UI.occ = el.dataset.v; render(); },
@@ -680,6 +803,117 @@ const A = {
   }
 };
 
+/* ---------- live posture coach (MediaPipe Pose, on-device) ---------- */
+let live = null;
+const CUES = {
+  shoulders: 'Level your shoulders',
+  head: 'Keep your head straight',
+  neck: 'Lift your chest, chin back',
+  lean: 'Center your weight',
+  hips: 'Even out your hips'
+};
+const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [24, 26], [25, 27], [26, 28], [7, 8]];
+function liveUI(msg) { $('#live-cue').textContent = msg; }
+async function startLive() {
+  if (!navigator.mediaDevices?.getUserMedia) { toast('Camera not supported in this browser.'); return; }
+  $('#live').hidden = false; liveUI('Starting camera…'); $('#live-score').textContent = '--';
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+    const v = $('#live-v'); v.srcObject = stream; await v.play();
+    live = { stream, lm: null, scores: [], issues: {}, ema: null, start: 0, raf: 0, last: -1 };
+    liveUI('Loading pose model (first time ~6 MB)…');
+    const { FilesetResolver, PoseLandmarker } = await import(`${MP}/vision_bundle.mjs`);
+    const fs = await FilesetResolver.forVisionTasks(`${MP}/wasm`);
+    const opts = (delegate) => ({ baseOptions: { modelAssetPath: POSE_MODEL, delegate }, runningMode: 'VIDEO', numPoses: 1 });
+    let lm;
+    try { lm = await PoseLandmarker.createFromOptions(fs, opts('GPU')); } catch { lm = await PoseLandmarker.createFromOptions(fs, opts('CPU')); }
+    if (!live) { lm.close(); return; }
+    live.lm = lm; live.start = performance.now();
+    liveUI('Stand tall. Go.');
+    liveLoop();
+  } catch (e) {
+    console.error(e);
+    stopLive();
+    toast(e?.name === 'NotAllowedError' ? 'Camera blocked. Allow camera for this site in Chrome settings.' : 'Live coach failed: ' + (e?.message || e));
+  }
+}
+function postureFrom(L, w, h) {
+  const ok = (i) => L[i] && (L[i].visibility ?? 1) > 0.5;
+  if (!ok(11) || !ok(12) || !ok(0)) return null;
+  const P = (i) => ({ x: L[i].x * w, y: L[i].y * h });
+  const ang = (a, b) => { const d = Math.abs(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI); return Math.min(d, Math.abs(180 - d)); };
+  const ls = P(11), rs = P(12), nose = P(0);
+  const shW = Math.hypot(rs.x - ls.x, rs.y - ls.y) || 1;
+  const mid = { x: (ls.x + rs.x) / 2, y: (ls.y + rs.y) / 2 };
+  const pen = { shoulders: Math.min(30, ang(ls, rs) * 4) };
+  if (ok(7) && ok(8)) pen.head = Math.min(20, ang(P(7), P(8)) * 3);
+  const neck = (mid.y - nose.y) / shW;
+  pen.neck = neck < 0.45 ? Math.min(30, (0.45 - neck) * 160) : 0;
+  pen.lean = Math.min(15, Math.max(0, Math.abs(nose.x - mid.x) / shW - 0.12) * 80);
+  if (ok(23) && ok(24)) pen.hips = Math.min(15, ang(P(23), P(24)) * 3);
+  const score = Math.max(0, 100 - Object.values(pen).reduce((a, b) => a + b, 0));
+  const worst = Object.entries(pen).sort((a, b) => b[1] - a[1])[0];
+  return { score, worst: worst[1] > 4 ? worst[0] : null };
+}
+function liveDraw(c, v, L, good) {
+  const w = (c.width = v.videoWidth), h = (c.height = v.videoHeight);
+  const x = c.getContext('2d'); x.clearRect(0, 0, w, h);
+  if (!L) return;
+  x.lineWidth = Math.max(3, w / 160); x.lineCap = 'round';
+  x.strokeStyle = good ? '#C6F432' : '#FF8A5B'; x.fillStyle = '#F2F2F0';
+  for (const [a, b] of BONES) {
+    if ((L[a].visibility ?? 1) < 0.5 || (L[b].visibility ?? 1) < 0.5) continue;
+    x.beginPath(); x.moveTo(L[a].x * w, L[a].y * h); x.lineTo(L[b].x * w, L[b].y * h); x.stroke();
+  }
+  for (const i of [0, 7, 8, 11, 12, 23, 24]) {
+    if ((L[i].visibility ?? 1) < 0.5) continue;
+    x.beginPath(); x.arc(L[i].x * w, L[i].y * h, x.lineWidth * 1.4, 0, 7); x.fill();
+  }
+}
+function liveLoop() {
+  if (!live?.lm) return;
+  const v = $('#live-v'), now = performance.now();
+  if (v.readyState >= 2 && v.currentTime !== live.last) {
+    live.last = v.currentTime;
+    const r = live.lm.detectForVideo(v, now);
+    const L = r.landmarks?.[0];
+    const p = L ? postureFrom(L, v.videoWidth, v.videoHeight) : null;
+    if (p) {
+      live.ema = live.ema == null ? p.score : live.ema * 0.85 + p.score * 0.15;
+      live.scores.push(p.score);
+      if (p.worst) live.issues[p.worst] = (live.issues[p.worst] || 0) + 1;
+      $('#live-score').textContent = Math.round(live.ema);
+      liveUI(p.worst ? CUES[p.worst] : 'Great posture. Hold it.');
+    } else liveUI('Step back so head and shoulders are in frame');
+    liveDraw($('#live-c'), v, L, p && live.ema >= 75);
+  }
+  const left = Math.max(0, 30 - Math.floor((now - live.start) / 1000));
+  $('#live-t').textContent = `${left}s`;
+  if (left === 0) return finishLive();
+  live.raf = requestAnimationFrame(liveLoop);
+}
+function stopLive() {
+  if (live) {
+    cancelAnimationFrame(live.raf);
+    live.stream?.getTracks().forEach((t) => t.stop());
+    try { live.lm?.close(); } catch {}
+  }
+  live = null;
+  const v = $('#live-v'); if (v) v.srcObject = null;
+  $('#live').hidden = true;
+}
+function finishLive(early) {
+  if (!live) return stopLive();
+  const sc = live.scores, issues = Object.entries(live.issues).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+  stopLive();
+  if (sc.length < 20) { if (!early) toast('Not enough frames. Step back and retry.'); return; }
+  const avg = sc.reduce((a, b) => a + b, 0) / sc.length;
+  const drills = { shoulders: 'Shoulder shrug-and-drop 10x, then mirror check', head: 'Ear-to-shoulder stretch 30 s each side', neck: 'Chin tucks 3x10 against a wall', lean: 'Stand on both feet, weight on mid-foot, 60 s', hips: 'Glute bridges 2x12' };
+  S.posture.unshift({ date: today(), score: Math.round(avg), live: true, observations: issues.length ? issues.slice(0, 3).map((k) => `Often: ${CUES[k].toLowerCase()}`) : ['Steady, balanced posture'], drills: issues.length ? issues.slice(0, 3).map((k) => drills[k]) : ['Keep it up: 30 s wall stand daily'] });
+  S.posture = S.posture.slice(0, 30); save(); render();
+  toast(`Live drill done · score ${Math.round(avg)}`);
+}
+
 async function coachSend(text) {
   text = String(text || '').trim(); if (!text) return;
   if (CRISIS.test(text)) UI.crisis = true;
@@ -708,7 +942,11 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const b = e.target.dataset?.bind; if (b && e.target.type === 'checkbox') UI[b] = e.target.checked;
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!$('#live').hidden) finishLive(true); else if (!$('#sheet').hidden) closeSheet();
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden && live) finishLive(true); });
 document.addEventListener('submit', async (e) => {
   const form = e.target.closest('[data-form]'); if (!form) return;
   e.preventDefault();
@@ -727,6 +965,7 @@ document.addEventListener('submit', async (e) => {
       key: d.key.trim(), model: d.model, hfToken: d.hfToken.trim(), space: d.space.trim() || 'yisol/IDM-VTON'
     });
     save(); toast('Saved'); render();
+    if (S.weather?.city !== S.settings.city) getWeather(true).then((ch) => ch && render());
   } else if (kind === 'plan') {
     await run('Building your week…', async () => {
       const r = await gemini({ prompt: P.plan(d) });
@@ -741,6 +980,7 @@ document.addEventListener('submit', async (e) => {
 
 /* ---------- boot ---------- */
 render();
+if (S.onboarded) getWeather().then((ch) => { if (ch && ['', '#home', '#style'].includes(location.hash)) render(); });
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }

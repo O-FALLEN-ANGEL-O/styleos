@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0E0E10">
 <meta name="robots" content="noindex, nofollow">
 <meta name="description" content="StyleOS — personal AI stylist: outfits, try-on, hair, fitness and coach.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data: https:; connect-src 'self' https: wss: blob:; worker-src 'self' blob:; manifest-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data: https:; connect-src 'self' https: wss: blob:; worker-src 'self' blob:; media-src 'self' blob: mediastream:; manifest-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'">
 <meta name="referrer" content="no-referrer">
 <title>StyleOS</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -94,6 +94,16 @@ select.input{appearance:none}
 #sheet{position:fixed;inset:0;background:#000a;z-index:15;display:flex;align-items:flex-end;justify-content:center}
 #sheet>div{background:var(--card2);width:min(520px,100%);max-height:80dvh;overflow:auto;border-radius:28px 28px 0 0;padding:18px 16px calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px}
 [hidden]{display:none!important}
+.wish{font-size:11px;font-weight:600;min-height:30px;padding:0 10px;border-radius:15px;border:1px solid var(--line);background:transparent;color:var(--text)}
+.wish.on{background:var(--lav);border-color:var(--lav);color:#0E0E10}
+#live{position:fixed;inset:0;background:#000;z-index:25;display:flex;flex-direction:column}
+#live .stage{position:relative;flex:1;overflow:hidden}
+#live video,#live canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#live .hud{position:absolute;left:16px;right:16px;top:calc(16px + env(safe-area-inset-top));display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+#live .pill{background:rgba(14,14,16,.78);border-radius:20px;padding:10px 14px}
+#live-score{font-family:'Space Grotesk',sans-serif;font-size:44px;font-weight:700;line-height:1;color:var(--lime)}
+#live .foot{padding:16px 16px calc(20px + env(safe-area-inset-bottom));background:var(--bg);display:flex;flex-direction:column;gap:12px}
+#live-cue{font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700;text-align:center;min-height:30px}
 /* loader: a hanger that swings like it was just bumped */
 #loader{position:fixed;inset:0;background:rgba(14,14,16,.94);z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
 .rail{width:180px;height:3px;border-radius:2px;background:#3a3a42;position:relative}
@@ -113,6 +123,14 @@ select.input{appearance:none}
 <nav id="nav" aria-label="Main"></nav>
 <div id="toast" role="status" hidden></div>
 <div id="sheet" hidden><div role="dialog" aria-modal="true" aria-label="Choose"></div></div>
+<div id="live" hidden role="dialog" aria-modal="true" aria-label="Live posture coach">
+  <div class="stage">
+    <video id="live-v" playsinline muted></video>
+    <canvas id="live-c" aria-hidden="true"></canvas>
+    <div class="hud"><div class="pill"><div class="small muted">Posture</div><div id="live-score">--</div></div><div class="pill"><div class="small muted">Time left</div><div id="live-t" style="font-family:'Space Grotesk',sans-serif;font-size:24px;font-weight:700">30s</div></div></div>
+  </div>
+  <div class="foot"><div id="live-cue" aria-live="assertive">Starting…</div><button class="btn" data-act="liveStop">Stop</button></div>
+</div>
 <div id="loader" hidden role="alert" aria-busy="true">
   <div class="rail"><div class="hanger"><svg width="90" height="70" viewBox="0 0 90 70" fill="none" aria-hidden="true"><path d="M45 2c-5 0-7 3-7 6s3 5 7 7v4L6 46c-3 2-2 6 2 6h74c4 0 5-4 2-6L45 19" stroke="#C6F432" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path class="thread" d="M14 58c10 6 20 8 31 8s21-2 31-8" stroke="#B8A7FF" stroke-width="2" stroke-linecap="round"/></svg></div></div>
   <div class="l-msg">Working…</div>

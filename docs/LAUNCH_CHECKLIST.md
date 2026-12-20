@@ -1,4 +1,4 @@
-# StyleOS — Launch checklist (Phase 1)
+# StyleOS — Launch checklist (v1.1.0, Phase 2)
 
 Personal-use app, not public. Status: ✅ done · ⚠️ partial · ⏳ later phase
 
@@ -6,12 +6,15 @@ Personal-use app, not public. Status: ✅ done · ⚠️ partial · ⏳ later ph
 - ✅ Privacy notice in onboarding + Settings (Gemini + HF Space data flow, free-tier data use)
 - ✅ Data on device only (localStorage + IndexedDB); export without keys; full wipe
 - ✅ No analytics, no trackers, `noindex` + robots.txt Disallow
+- ✅ Live camera coach runs fully on device; frames never leave the phone; camera stops on Stop, Escape or app hidden
+- ✅ Progress photos never uploaded
+- ✅ Weather: only city name sent to Open-Meteo
 - ✅ Body photo guidance: fitted clothes, not underwear
 - ⚠️ IDM-VTON is CC BY-NC-SA: personal / non-commercial use only
 
 ## Security
 - ✅ Keys never in code or repo; entered by user, stored on device
-- ✅ CSP meta (no inline scripts, object-src none, base-uri self)
+- ✅ CSP meta (no inline scripts, object-src none, base-uri self); `wasm-unsafe-eval` only for on-device pose model
 - ✅ HSTS, nosniff, X-Frame-Options DENY, Referrer-Policy, Permissions-Policy (.htaccess + _headers)
 - ✅ HTTPS redirect (.htaccess)
 - ✅ All AI/user text HTML-escaped before render
@@ -21,7 +24,8 @@ Personal-use app, not public. Status: ✅ done · ⚠️ partial · ⏳ later ph
 ## Performance
 - ✅ No framework, no build, ~60 KB app
 - ✅ Images resized to ≤1024 px JPEG before upload
-- ✅ Service worker app-shell cache; Gradio client lazy-loaded only on try-on
+- ✅ Service worker app-shell cache (v2); Gradio client and MediaPipe lazy-loaded only when used
+- ✅ Pose model: lite variant (~6 MB), GPU with CPU fallback; weather cached 1 h
 - ✅ Fonts preconnect + display=swap
 
 ## SEO
