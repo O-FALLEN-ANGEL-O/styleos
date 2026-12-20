@@ -1,8 +1,9 @@
 // StyleOS. Vanilla ES module, no build step.
 // Keys live in localStorage on this device only. Images live in IndexedDB.
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0';
+const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const G = 'https://generativelanguage.googleapis.com/v1beta';
 const GRADIO = 'https://cdn.jsdelivr.net/npm/@gradio/client@2.9.0/dist/index.min.js';
@@ -21,7 +22,7 @@ const DEFAULTS = {
   profile: { face: null, body: null },
   looks: [], saved: [], wardrobe: [], tryons: [],
   plan: null, checks: {}, skin: {}, moods: {}, chat: [], posture: [],
-  rates: [], wishlist: [], progress: [], weather: null,
+  rates: [], wishlist: [], progress: [], weather: null, drills: [],
   week: null, weekOcc: {}, pack: null,
   onboarded: false
 };
@@ -692,6 +693,18 @@ V.posture = () => `
     <p style="margin:0;font-size:14px">Prop the phone at chest height, step back till shoulders and hips show. Camera stays on your phone, nothing is uploaded.</p>
     <button class="btn dark" data-act="liveStart">${I(IC.cam)} Start live coach</button>
   </section>
+  <section class="card">
+    <div class="row between"><b>Interview drill · 60 s</b><span class="badge">On-device</span></div>
+    <span class="muted">A random interview question appears. Answer out loud. It tracks eye contact, steadiness, smile and blink rate.</span>
+    <button class="btn primary" data-act="interviewStart">${I(IC.chat)} Start interview drill</button>
+    ${S.drills[0] ? (() => { const d = S.drills[0]; return `
+    <div class="col" style="gap:8px;border-top:1px solid var(--line2);padding-top:10px">
+      <div class="row between"><span class="label">${esc(d.date)} · "${esc(d.q)}"</span><span class="badge lime">Score ${clamp(d.score)}</span></div>
+      ${scoreBar('Eye contact', d.eye, 'var(--lime)')}${scoreBar('Steadiness', d.steady, 'var(--lav)')}${scoreBar('Smile', Math.min(100, d.smile * 2), 'var(--cyan)')}
+      <span class="small muted">Blinks: ${esc(d.bpm)} per minute${d.bpm > 25 ? ' (a bit fast)' : ''}</span>
+      <ul class="small" style="margin:0;padding-left:18px">${list(d.tips)}</ul>
+    </div>`; })() : ''}
+  </section>
   <div class="card"><b>Photo check (AI)</b><span class="muted">Upload a standing photo. Gemini gives a score and 3 drills.</span><button class="btn" data-act="postureCheck">${I(IC.cam)} Choose photo</button></div>
   ${S.posture.length > 1 ? `<section class="card"><span class="label">Score trend</span><div class="row" style="align-items:flex-end;gap:6px;height:80px">${S.posture.slice(0, 14).reverse().map((p) => `<span title="${esc(p.date)}: ${clamp(p.score)}" style="flex:1;height:${Math.max(6, clamp(p.score) * 0.8)}px;background:${p.live ? 'var(--lime)' : 'var(--lav)'};border-radius:4px"></span>`).join('')}</div><span class="small muted">Lime: live drill · Lavender: photo check</span></section>` : ''}
   ${S.posture.length ? S.posture.slice(0, 5).map((p, i) => `
@@ -858,7 +871,8 @@ const A = {
     if (!x || !confirm(`Delete photo from ${x.date}?`)) return;
     await idb.del(x.key); S.progress.splice(i, 1); save(); render();
   },
-  liveStart() { startLive(); },
+  liveStart() { startLive('posture'); },
+  interviewStart() { startLive('interview'); },
   liveStop() { finishLive(true); },
   seg(el) { UI.seg = el.dataset.v; render(); },
   fitSeg(el) { UI.fitSeg = el.dataset.v; render(); },
@@ -1056,22 +1070,30 @@ const CUES = {
 };
 const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [24, 26], [25, 27], [26, 28], [7, 8]];
 function liveUI(msg) { $('#live-cue').textContent = msg; }
-async function startLive() {
+const QUESTIONS = ['Tell me about yourself.', 'Why do you want this role?', 'Describe a problem you solved at work.', 'What is your biggest strength?', 'Tell me about a time you handled an angry customer.', 'Where do you see yourself in three years?', 'Why should we hire you?', 'Explain DNS to someone who is not technical.', 'What is one weakness you are working on?', 'Describe a project you are proud of.'];
+async function startLive(mode = 'posture') {
   if (!navigator.mediaDevices?.getUserMedia) { toast('Camera not supported in this browser.'); return; }
   lastFocus = document.activeElement; $('#live').hidden = false; $('#live [data-act=liveStop]').focus(); liveUI('Starting camera…'); $('#live-score').textContent = '--';
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
     const v = $('#live-v'); v.srcObject = stream; await v.play();
-    live = { stream, lm: null, scores: [], issues: {}, ema: null, start: 0, raf: 0, last: -1 };
-    liveUI('Loading pose model (first time ~6 MB)…');
-    const { FilesetResolver, PoseLandmarker } = await import(`${MP}/vision_bundle.mjs`);
-    const fs = await FilesetResolver.forVisionTasks(`${MP}/wasm`);
-    const opts = (delegate) => ({ baseOptions: { modelAssetPath: POSE_MODEL, delegate }, runningMode: 'VIDEO', numPoses: 1 });
+    live = { mode, stream, lm: null, scores: [], issues: {}, ema: null, start: 0, raf: 0, last: -1, dur: mode === 'interview' ? 60 : 30,
+      f: { frames: 0, eye: 0, smile: 0, blinks: 0, blinkOn: false, nose: [] } };
+    $('#live-label').textContent = mode === 'interview' ? 'Eye contact' : 'Posture';
+    $('#live-q').hidden = mode !== 'interview';
+    if (mode === 'interview') $('#live-q').textContent = QUESTIONS[Math.floor(Math.random() * QUESTIONS.length)];
+    liveUI(mode === 'interview' ? 'Loading face model (first time ~4 MB)…' : 'Loading pose model (first time ~6 MB)…');
+    const V = await import(`${MP}/vision_bundle.mjs`);
+    const fs = await V.FilesetResolver.forVisionTasks(`${MP}/wasm`);
+    const Task = mode === 'interview' ? V.FaceLandmarker : V.PoseLandmarker;
+    const opts = (delegate) => mode === 'interview'
+      ? { baseOptions: { modelAssetPath: FACE_MODEL, delegate }, runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true }
+      : { baseOptions: { modelAssetPath: POSE_MODEL, delegate }, runningMode: 'VIDEO', numPoses: 1 };
     let lm;
-    try { lm = await PoseLandmarker.createFromOptions(fs, opts('GPU')); } catch { lm = await PoseLandmarker.createFromOptions(fs, opts('CPU')); }
+    try { lm = await Task.createFromOptions(fs, opts('GPU')); } catch { lm = await Task.createFromOptions(fs, opts('CPU')); }
     if (!live) { lm.close(); return; }
     live.lm = lm; live.start = performance.now();
-    liveUI('Stand tall. Go.');
+    liveUI(mode === 'interview' ? 'Answer out loud. Look at the lens.' : 'Stand tall. Go.');
     liveLoop();
   } catch (e) {
     console.error(e);
@@ -1118,6 +1140,8 @@ function liveLoop() {
   if (v.readyState >= 2 && v.currentTime !== live.last) {
     live.last = v.currentTime;
     const r = live.lm.detectForVideo(v, now);
+    if (live.mode === 'interview') faceFrame(r, v);
+    else {
     const L = r.landmarks?.[0];
     const p = L ? postureFrom(L, v.videoWidth, v.videoHeight) : null;
     if (p) {
@@ -1128,11 +1152,55 @@ function liveLoop() {
       liveUI(p.worst ? CUES[p.worst] : 'Great posture. Hold it.');
     } else liveUI('Step back so head and shoulders are in frame');
     liveDraw($('#live-c'), v, L, p && live.ema >= 75);
+    }
   }
-  const left = Math.max(0, 30 - Math.floor((now - live.start) / 1000));
+  const left = Math.max(0, live.dur - Math.floor((now - live.start) / 1000));
   $('#live-t').textContent = `${left}s`;
   if (left === 0) return finishLive();
   live.raf = requestAnimationFrame(liveLoop);
+}
+const bs = (r, name) => r.faceBlendshapes?.[0]?.categories?.find((c) => c.categoryName === name)?.score ?? 0;
+function faceFrame(r, v) {
+  const L = r.faceLandmarks?.[0], f = live.f, c = $('#live-c');
+  const w = (c.width = v.videoWidth), h = (c.height = v.videoHeight), x = c.getContext('2d');
+  x.clearRect(0, 0, w, h);
+  if (!L) { liveUI('Move so your face is in the frame'); return; }
+  f.frames++;
+  const fw = Math.hypot((L[454].x - L[234].x) * w, (L[454].y - L[234].y) * h) || 1;
+  const yaw = ((L[1].x - (L[234].x + L[454].x) / 2) * w) / fw;
+  const pitch = ((L[1].y - (L[10].y + L[152].y) / 2) * h) / fw;
+  const gazeAway = Math.max(bs(r, 'eyeLookOutLeft'), bs(r, 'eyeLookOutRight'), bs(r, 'eyeLookInLeft'), bs(r, 'eyeLookInRight'), bs(r, 'eyeLookUpLeft'), bs(r, 'eyeLookDownLeft'));
+  const contact = Math.abs(yaw) < 0.09 && pitch > -0.12 && pitch < 0.16 && gazeAway < 0.55;
+  const smile = (bs(r, 'mouthSmileLeft') + bs(r, 'mouthSmileRight')) / 2;
+  const blink = (bs(r, 'eyeBlinkLeft') + bs(r, 'eyeBlinkRight')) / 2 > 0.5;
+  if (blink && !f.blinkOn) f.blinks++;
+  f.blinkOn = blink;
+  if (contact) f.eye++;
+  if (smile > 0.3) f.smile++;
+  f.nose.push([L[1].x * w / fw, L[1].y * h / fw]); if (f.nose.length > 90) f.nose.shift();
+  const pct = Math.round((f.eye / f.frames) * 100);
+  live.ema = live.ema == null ? pct : live.ema * 0.9 + pct * 0.1;
+  $('#live-score').textContent = `${Math.round(live.ema)}%`;
+  const sd = (() => { const n = f.nose; if (n.length < 20) return 0; const mx = n.reduce((a, p) => a + p[0], 0) / n.length, my = n.reduce((a, p) => a + p[1], 0) / n.length; return Math.sqrt(n.reduce((a, p) => a + (p[0] - mx) ** 2 + (p[1] - my) ** 2, 0) / n.length); })();
+  liveUI(!contact ? 'Look at the lens, not the screen' : sd > 0.08 ? 'Keep your head steady' : smile < 0.12 && f.frames % 240 < 120 ? 'Relax your face, small smile' : 'Good. Keep going.');
+  x.fillStyle = contact ? '#C6F432' : '#FF8A5B';
+  for (const i of [33, 133, 159, 145, 362, 263, 386, 374, 1, 61, 291, 13, 14]) { x.beginPath(); x.arc(L[i].x * w, L[i].y * h, Math.max(2.5, w / 220), 0, 7); x.fill(); }
+}
+function finishInterview(sec) {
+  const f = live.f, n = Math.max(1, f.frames);
+  const eye = Math.round((f.eye / n) * 100), smile = Math.round((f.smile / n) * 100);
+  const bpm = Math.round(f.blinks / (sec / 60));
+  const steady = (() => { const ns = f.nose; if (ns.length < 20) return 70; const mx = ns.reduce((a, p) => a + p[0], 0) / ns.length, my = ns.reduce((a, p) => a + p[1], 0) / ns.length; const sd = Math.sqrt(ns.reduce((a, p) => a + (p[0] - mx) ** 2 + (p[1] - my) ** 2, 0) / ns.length); return clamp(100 - sd * 600); })();
+  const smileScore = clamp(smile >= 15 && smile <= 70 ? 100 : smile < 15 ? 40 + smile * 4 : 100 - (smile - 70) * 2);
+  const blinkScore = clamp(bpm <= 25 ? 100 : 100 - (bpm - 25) * 4);
+  const score = Math.round(eye * 0.45 + steady * 0.2 + smileScore * 0.2 + blinkScore * 0.15);
+  const tips = [];
+  if (eye < 60) tips.push('Look at the camera lens when you finish a sentence; put a sticker next to it.');
+  if (steady < 60) tips.push('Plant both feet and rest your hands; nod slowly instead of moving your head a lot.');
+  if (smile < 15) tips.push('Start and end answers with a small smile. It reads as confident.');
+  if (bpm > 25) tips.push('Fast blinking shows nerves. Breathe out slowly before answering.');
+  if (!tips.length) tips.push('Strong presence. Next: try a harder question and keep the same calm.');
+  return { date: today(), q: $('#live-q').textContent, score, eye, steady, smile, bpm, tips };
 }
 function stopLive() {
   if (live) {
@@ -1146,6 +1214,14 @@ function stopLive() {
 }
 function finishLive(early) {
   if (!live) return stopLive();
+  if (live.mode === 'interview') {
+    const sec = (performance.now() - live.start) / 1000, enough = live.f.frames >= 40 && sec >= 10;
+    const res = enough ? finishInterview(sec) : null;
+    stopLive();
+    if (!res) { if (!early) toast('Not enough face frames. Face the camera and retry.'); return; }
+    S.drills.unshift(res); S.drills = S.drills.slice(0, 30); save(); render();
+    toast(`Drill done · score ${res.score}`); return;
+  }
   const sc = live.scores, issues = Object.entries(live.issues).sort((a, b) => b[1] - a[1]).map(([k]) => k);
   stopLive();
   if (sc.length < 20) { if (!early) toast('Not enough frames. Step back and retry.'); return; }

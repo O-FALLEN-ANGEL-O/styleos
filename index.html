@@ -113,6 +113,7 @@ select.input{appearance:none}
 #live .pill{background:rgba(14,14,16,.78);border-radius:20px;padding:10px 14px}
 #live-score{font-family:var(--fd);font-stretch:112%;font-size:44px;font-weight:700;line-height:1;color:var(--lime)}
 #live .foot{padding:16px 16px calc(20px + env(safe-area-inset-bottom));background:var(--bg);display:flex;flex-direction:column;gap:12px}
+#live-q{font-size:15px;text-align:center;color:var(--lav);font-weight:600}
 #live-cue{font-family:var(--fd);font-stretch:112%;font-size:22px;font-weight:700;text-align:center;min-height:30px}
 /* loader: a hanger that swings like it was just bumped */
 #loader{position:fixed;inset:0;background:rgba(14,14,16,.94);z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
@@ -178,9 +179,9 @@ select.input{appearance:none}
   <div class="stage">
     <video id="live-v" playsinline muted></video>
     <canvas id="live-c" aria-hidden="true"></canvas>
-    <div class="hud"><div class="pill"><div class="small muted">Posture</div><div id="live-score">--</div></div><div class="pill"><div class="small muted">Time left</div><div id="live-t" style="font-family:var(--fd);font-stretch:112%;font-size:24px;font-weight:700">30s</div></div></div>
+    <div class="hud"><div class="pill"><div class="small muted" id="live-label">Posture</div><div id="live-score">--</div></div><div class="pill"><div class="small muted">Time left</div><div id="live-t" style="font-family:var(--fd);font-stretch:112%;font-size:24px;font-weight:700">30s</div></div></div>
   </div>
-  <div class="foot"><div id="live-cue" aria-live="assertive">Starting…</div><button class="btn" data-act="liveStop">Stop</button></div>
+  <div class="foot"><div id="live-q" hidden></div><div id="live-cue" aria-live="assertive">Starting…</div><button class="btn" data-act="liveStop">Stop</button></div>
 </div>
 <div id="loader" hidden role="alert" aria-busy="true">
   <div class="rail"><div class="hanger"><svg width="90" height="70" viewBox="0 0 90 70" fill="none" aria-hidden="true"><path d="M45 2c-5 0-7 3-7 6s3 5 7 7v4L6 46c-3 2-2 6 2 6h74c4 0 5-4 2-6L45 19" stroke="#C6F432" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path class="thread" d="M14 58c10 6 20 8 31 8s21-2 31-8" stroke="#B8A7FF" stroke-width="2" stroke-linecap="round"/></svg></div></div>
