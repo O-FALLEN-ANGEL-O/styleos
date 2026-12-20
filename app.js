@@ -174,8 +174,11 @@ async function getWeather(force) {
   const w = S.weather;
   if (!force && w && Date.now() - w.at < 3600e3 && w.city === S.settings.city) return false;
   try {
-    const g = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(S.settings.city)}&count=1`)).json();
-    const p = g.results?.[0]; if (!p) return false;
+    const city = S.settings.city.split(',')[0].trim();
+    const g = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=10`)).json();
+    const rs = g.results || [];
+    const p = rs.filter((r) => r.country_code === 'IN').sort((a, b) => (b.population || 0) - (a.population || 0))[0] || [...rs].sort((a, b) => (b.population || 0) - (a.population || 0))[0];
+    if (!p) return false;
     const f = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&current=temperature_2m,relative_humidity_2m,weather_code&daily=precipitation_probability_max,temperature_2m_max&timezone=auto&forecast_days=1`)).json();
     if (!f.current) return false;
     S.weather = { city: S.settings.city, at: Date.now(), t: Math.round(f.current.temperature_2m), rh: Math.round(f.current.relative_humidity_2m), code: f.current.weather_code, rain: f.daily?.precipitation_probability_max?.[0] ?? 0, max: Math.round(f.daily?.temperature_2m_max?.[0] ?? f.current.temperature_2m) };
@@ -295,7 +298,7 @@ const V = {};
 
 V.onboard = () => `
   <div class="col" style="gap:6px;margin-top:8px">
-    <span class="badge lime" style="align-self:flex-start">Phase 1 · test build</span>
+    <span class="badge lime" style="align-self:flex-start">v1.1 · test build</span>
     <h1>Welcome to StyleOS</h1>
     <p class="muted" style="margin:0">Your personal stylist. Outfits with prices, try-on on your photo, hair, fitness and a coach.</p>
   </div>
@@ -609,7 +612,7 @@ async function addPhoto(storeKey, max = 1024) {
 }
 
 const A = {
-  skipOnboard() { S.onboarded = true; save(); location.hash = 'home'; render(); },
+  skipOnboard() { S.onboarded = true; save(); location.hash = 'home'; render(); getWeather().then((ch) => ch && render()); },
   mood(el) { S.moods[today()] = el.dataset.v; save(); render(); toast(el.dataset.v === 'Low' ? 'Thanks for sharing. Coach is here if you want to talk.' : 'Logged.'); },
   openCoach() { UI.fitSeg = 'coach'; },
   openRate() { UI.seg = 'rate'; },
@@ -959,6 +962,7 @@ document.addEventListener('submit', async (e) => {
       await run('Checking your key…', async () => { S.settings.model = pickModel(await listModels()); save(); toast(`Ready · ${S.settings.model}`); });
     }
     location.hash = 'home'; render();
+    getWeather().then((ch) => ch && render());
   } else if (kind === 'settings') {
     Object.assign(S.settings, {
       name: d.name.trim(), gender: d.gender, city: d.city.trim(), budget: Math.max(500, Number(d.budget) || 5000), style: d.style,
