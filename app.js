@@ -1,0 +1,746 @@
+// StyleOS — Phase 1. Vanilla ES module, no build step.
+// Keys live in localStorage on this device only. Images live in IndexedDB.
+
+const VERSION = '1.0.0-phase1';
+const G = 'https://generativelanguage.googleapis.com/v1beta';
+const GRADIO = 'https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js';
+const KEY = 'styleos.v1';
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const today = () => new Date().toLocaleDateString('en-CA');
+const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+const hex = (h) => (/^#[0-9a-f]{3,8}$/i.test(String(h || '')) ? h : '#777777');
+const clamp = (n) => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
+
+/* ---------- state ---------- */
+const DEFAULTS = {
+  settings: { name: '', gender: 'Men', city: 'Mangalore', budget: 5000, style: 'Smart casual', key: '', model: '', hfToken: '', space: 'yisol/IDM-VTON' },
+  profile: { face: null, body: null },
+  looks: [], saved: [], wardrobe: [], tryons: [],
+  plan: null, checks: {}, skin: {}, moods: {}, chat: [], posture: [],
+  onboarded: false
+};
+const clone = (o) => JSON.parse(JSON.stringify(o));
+function merge(a, b) {
+  for (const k in b) {
+    if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' && !Array.isArray(a[k])) merge(a[k], b[k]);
+    else a[k] = b[k];
+  }
+  return a;
+}
+function load() {
+  try { const raw = localStorage.getItem(KEY); return raw ? merge(clone(DEFAULTS), JSON.parse(raw)) : clone(DEFAULTS); }
+  catch { return clone(DEFAULTS); }
+}
+let S = load();
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); }
+  catch { toast('Storage full. Export, then clear old data in Settings.'); }
+}
+const UI = { seg: 'lab', occ: 'Office', notes: '', useWardrobe: false, garmKey: null, garmDesc: '', fitSeg: 'plan', hair: 0, lookIdx: 0, crisis: false };
+
+/* ---------- IndexedDB for images ---------- */
+const idb = (() => {
+  let dbp;
+  const open = () => (dbp ??= new Promise((res, rej) => {
+    const r = indexedDB.open('styleos', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('blobs');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => {
+    const db = await open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('blobs', mode);
+      const rq = fn(t.objectStore('blobs'));
+      t.oncomplete = () => res(rq?.result);
+      t.onerror = () => rej(t.error);
+    });
+  };
+  return {
+    put: (k, v) => tx('readwrite', (s) => s.put(v, k)),
+    get: (k) => tx('readonly', (s) => s.get(k)),
+    del: (k) => tx('readwrite', (s) => s.delete(k)),
+    clear: () => tx('readwrite', (s) => s.clear())
+  };
+})();
+const urls = new Map();
+async function blobUrl(k) {
+  if (urls.has(k)) return urls.get(k);
+  const b = await idb.get(k);
+  if (!b) return null;
+  const u = URL.createObjectURL(b);
+  urls.set(k, u);
+  return u;
+}
+async function hydrate() {
+  for (const el of document.querySelectorAll('[data-blob]')) {
+    const u = await blobUrl(el.dataset.blob);
+    if (!u) continue;
+    if (el.tagName === 'A') el.href = u; else el.src = u;
+  }
+}
+
+/* ---------- images ---------- */
+function pickFile() {
+  return new Promise((res) => {
+    const i = document.createElement('input');
+    i.type = 'file'; i.accept = 'image/*';
+    i.onchange = () => res(i.files[0] || null);
+    i.click();
+  });
+}
+async function toJpeg(file, max = 1024) {
+  const bmp = await createImageBitmap(file);
+  const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.86));
+}
+const b64 = (b) => new Promise((r) => { const f = new FileReader(); f.onload = () => r(String(f.result).split(',')[1]); f.readAsDataURL(b); });
+
+/* ---------- Gemini ---------- */
+async function apiErr(r) {
+  let msg = '';
+  try { msg = (await r.json()).error?.message || ''; } catch {}
+  if (r.status === 429) return new Error('Free quota hit. Wait a minute, then retry.');
+  if (r.status === 400 && /api key/i.test(msg)) return new Error('API key not valid. Check Settings.');
+  if (r.status === 403) return new Error('Key not allowed for Gemini API. Check Settings.');
+  if (r.status === 404) { S.settings.model = ''; save(); return new Error('Model not found. Retry or pick one in Settings.'); }
+  return new Error(msg || `Error ${r.status}`);
+}
+async function listModels() {
+  const r = await fetch(`${G}/models?pageSize=200`, { headers: { 'x-goog-api-key': S.settings.key } });
+  if (!r.ok) throw await apiErr(r);
+  const j = await r.json();
+  return (j.models || [])
+    .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map((m) => m.name.replace('models/', ''))
+    .filter((m) => /gemini/.test(m) && !/(image|tts|audio|live|embedding|robotics|computer)/.test(m));
+}
+function pickModel(ms) {
+  const flash = ms.filter((m) => /flash/.test(m) && !/lite/.test(m));
+  const stable = flash.filter((m) => !/(preview|exp)/.test(m));
+  const ver = (m) => parseFloat((m.match(/gemini-(\d+(\.\d+)?)/) || [])[1] || 0);
+  const sort = (a) => [...a].sort((x, y) => ver(y) - ver(x));
+  return sort(stable)[0] || sort(flash)[0] || ms[0] || '';
+}
+async function gemini({ prompt, images = [], json = true, system, history }) {
+  if (!S.settings.key) { location.hash = 'settings'; throw new Error('Add your Gemini API key in Settings first.'); }
+  if (!S.settings.model) { S.settings.model = pickModel(await listModels()); save(); }
+  const parts = [];
+  for (const b of images) parts.push({ inline_data: { mime_type: 'image/jpeg', data: await b64(b) } });
+  parts.push({ text: prompt });
+  const body = {
+    contents: [...(history || []), { role: 'user', parts }],
+    generationConfig: json ? { responseMimeType: 'application/json', temperature: 0.7 } : { temperature: 0.8 }
+  };
+  if (system) body.systemInstruction = { parts: [{ text: system }] };
+  const r = await fetch(`${G}/models/${encodeURIComponent(S.settings.model)}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.settings.key },
+    body: JSON.stringify(body)
+  });
+  if (!r.ok) throw await apiErr(r);
+  const j = await r.json();
+  const txt = (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
+  if (!txt) throw new Error(j.promptFeedback?.blockReason ? 'Blocked by safety filter. Try another photo.' : 'Empty reply. Try again.');
+  if (!json) return txt;
+  try { return JSON.parse(txt); }
+  catch {
+    const m = txt.match(/[\[{][\s\S]*[\]}]/);
+    if (m) { try { return JSON.parse(m[0]); } catch {} }
+    throw new Error('Could not read AI reply. Try again.');
+  }
+}
+function profileText() {
+  const s = S.settings, f = S.profile.face, b = S.profile.body;
+  return [
+    `${s.gender}, lives in ${s.city} (India), style: ${s.style}, budget per outfit: ₹${s.budget}`,
+    f && `Face: ${f.face_shape}; skin undertone ${f.skin_undertone}; best colours: ${(f.palette || []).map((p) => p.name).join(', ')}; avoid: ${(f.avoid_colors || []).join(', ')}`,
+    b && `Body: ${b.body_shape}; fit rules: ${(b.fit_rules || []).join('; ')}; best cuts: ${(b.best_cuts || []).join(', ')}`
+  ].filter(Boolean).join('\n');
+}
+
+/* ---------- prompts ---------- */
+const P = {
+  face: () => `You are a professional men's and women's grooming stylist. Look at this selfie. Return JSON only:
+{"face_shape":"","skin_tone":"","skin_undertone":"warm|cool|neutral","palette":[{"name":"","hex":"#RRGGBB"}],"avoid_colors":[""],"hair_type":"","hairstyles":[{"name":"","sides":"","top":"","fringe_or_part":"","product":"","why":""}],"beard":"","skincare":["",""],"grooming_score":0,"grooming_tips":[""]}
+Rules: 6 palette colours, 3 hairstyles with exact barber terms (fade numbers, inches), 3-4 skincare steps for a humid Indian city. grooming_score 0-100 rates grooming only (hair neatness, skin care, beard upkeep), never attractiveness. Be kind and specific. Person is ${S.settings.gender}.`,
+  body: () => `You are a tailor and posture coach. Photo shows a person in fitted clothes. Return JSON only:
+{"body_shape":"","build_note":"","posture_score":0,"posture_issues":[""],"fit_rules":[""],"best_cuts":[""],"avoid":[""],"drills":[""]}
+Rules: no weight, beauty or body-shaming words. body_shape in tailoring terms (e.g. rectangle, inverted triangle). posture_score 0-100 for standing posture only. 4 fit rules, 4 best cuts, 3 avoid, 3 posture drills. Person is ${S.settings.gender}.`,
+  outfit: (occ, notes, wardrobe) => `Build one complete outfit for occasion: ${occ}.
+Profile:
+${profileText()}
+${wardrobe ? `Prefer these items the user owns (mark from_wardrobe true when used):\n${wardrobe}` : ''}
+Extra notes: ${notes || 'none'}.
+Include every piece: top, bottom, footwear, and the right accessories (jewellery, watch, belt, eyewear, bag). For Riding include helmet, jacket, gloves, boots. For Wedding include Indian or Indo-western options and jewellery. Consider humid coastal weather.
+Prices: realistic Indian online prices (Amazon.in, Flipkart, Myntra) in INR, total within budget where possible.
+Return JSON only:
+{"title":"","why":"","items":[{"category":"","name":"","color_name":"","hex":"#RRGGBB","price_inr":0,"query":"search words for shopping site","from_wardrobe":false}],"tips":["",""]}`,
+  tag: () => `Tag this clothing item for a digital wardrobe. Return JSON only:
+{"category":"Shirt|T-shirt|Kurta|Jacket|Pants|Jeans|Shorts|Shoes|Watch|Jewellery|Belt|Eyewear|Bag|Other","name":"short name","color_name":"","hex":"#RRGGBB","style":"","occasions":[""]}`,
+  plan: (f) => `Make a weekly workout plan. Goal: ${f.goal}. Place: ${f.place}. Minutes per session: ${f.minutes}. Training days: ${f.days}. Person: ${S.settings.gender}.
+Safe, beginner-friendly progression, no extreme diets. Rest days included to make 7 days.
+Return JSON only: {"title":"","weekly":[{"day":"Mon","focus":"","minutes":0,"moves":[{"name":"","sets":""}]}],"notes":[""]}
+Days Mon to Sun in order. Rest days have focus "Rest" and moves like light walk or stretching.`,
+  posture: () => `You are a body-language and posture coach. Look at this photo of a person standing or sitting. Return JSON only:
+{"score":0,"observations":[""],"drills":[""]}
+score 0-100 for posture and open body language only. 3 observations, 3 short drills. Kind, specific, no looks judgement.`
+};
+const COACH_SYS = `You are StyleOS Coach: a warm, direct personal stylist and confidence coach for one user in India.
+Help with style, grooming, confidence, interviews, dates, public speaking and body language. Give short, practical answers (under 120 words) with steps.
+You are not a therapist or doctor. If the user mentions self-harm, suicide or crisis, respond with care, encourage reaching out now to Tele-MANAS 14416 (India, free, 24x7) or emergency 112, and a trusted person.
+Never shame bodies or looks. No extreme diets.`;
+const CRISIS = /(suicid|kill myself|end my life|self[- ]?harm|want to die|no reason to live|hurt myself)/i;
+
+/* ---------- ui helpers ---------- */
+let toastT;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3800);
+}
+const TIPS = ['Matching colours to your undertone…', 'Checking fit rules…', 'Threading the needle…', 'Pressing the collar…', 'Free queues can take a minute.'];
+let tipT;
+function busy(msg, sub) {
+  const o = $('#loader');
+  o.querySelector('.l-msg').textContent = msg;
+  const subEl = o.querySelector('.l-sub');
+  let i = 0; subEl.textContent = sub || TIPS[0];
+  clearInterval(tipT);
+  tipT = setInterval(() => { i = (i + 1) % TIPS.length; subEl.textContent = sub ? `${sub} · ${TIPS[i]}` : TIPS[i]; }, 3200);
+  o.hidden = false;
+}
+function idle() { clearInterval(tipT); $('#loader').hidden = true; }
+async function run(msg, fn, sub) {
+  busy(msg, sub);
+  try { return await fn(); }
+  catch (e) { console.error(e); toast(e?.message || String(e)); }
+  finally { idle(); }
+}
+function sheet(html) { const s = $('#sheet'); s.firstElementChild.innerHTML = html; s.hidden = false; hydrate(); }
+function closeSheet() { $('#sheet').hidden = true; }
+
+const I = (d, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const IC = {
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  hanger: '<path d="M12 7a2 2 0 1 1 2-2M12 7v2l-9 7a1 1 0 0 0 .6 1.8h16.8a1 1 0 0 0 .6-1.8l-9-7"/>',
+  spark: '<path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>',
+  face: '<circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01M8.5 15a4 4 0 0 0 7 0"/>',
+  dumb: '<path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+  cam: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-2.7-1.1l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0-1.1-2.7H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.1-2.7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 2.7-1.1V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.7 1.1l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0 1.1 2.7H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/>',
+  check: '<path d="M5 12l5 5 9-10"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>',
+  dl: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'
+};
+const TABS = [['home', 'Home', IC.home], ['style', 'Style', IC.hanger], ['tryon', 'Try-on', IC.spark], ['glow', 'Glow', IC.face], ['fit', 'Fit', IC.dumb]];
+const navHTML = (t) => TABS.map(([id, label, ic]) => `<a href="#${id}" class="${t === id ? 'on' : ''}" ${t === id ? 'aria-current="page"' : ''}>${I(ic)}${label}</a>`).join('');
+const shopLinks = (q) => {
+  const e = encodeURIComponent(q);
+  return `<div class="shop"><a href="https://www.amazon.in/s?k=${e}" target="_blank" rel="noopener noreferrer">Amazon</a><a href="https://www.flipkart.com/search?q=${e}" target="_blank" rel="noopener noreferrer">Flipkart</a><a href="https://www.myntra.com/${encodeURIComponent(q.trim().toLowerCase().replace(/\s+/g, '-'))}" target="_blank" rel="noopener noreferrer">Myntra</a><a href="https://www.google.com/search?tbm=shop&q=${e}" target="_blank" rel="noopener noreferrer">Google</a></div>`;
+};
+const OCC = ['Office', 'Casual', 'Outdoor', 'Riding', 'Wedding', 'Party', 'Gym', 'Travel', 'Indoor'];
+const lookTotal = (l) => (l.items || []).reduce((s, i) => s + (i.from_wardrobe ? 0 : Number(i.price_inr) || 0), 0);
+const streak = () => {
+  let n = 0; const d = new Date();
+  for (;;) {
+    const k = d.toLocaleDateString('en-CA');
+    if (Object.values(S.checks[k] || {}).some(Boolean)) { n++; d.setDate(d.getDate() - 1); } else break;
+  }
+  return n;
+};
+const todayPlan = () => {
+  if (!S.plan?.weekly?.length) return null;
+  const day = new Date().toLocaleDateString('en-US', { weekday: 'short' });
+  return S.plan.weekly.find((d) => String(d.day).slice(0, 3).toLowerCase() === day.toLowerCase()) || S.plan.weekly[0];
+};
+const scoreBar = (label, v, color) => `<div class="row"><span style="width:96px;font-size:13px">${esc(label)}</span><span class="bar"><span style="width:${clamp(v)}%;background:${color}"></span></span><span style="width:30px;text-align:right;font-weight:600;font-size:13px">${clamp(v)}</span></div>`;
+const list = (arr) => (arr || []).map((x) => `<li>${esc(x)}</li>`).join('');
+
+/* ---------- views ---------- */
+const V = {};
+
+V.onboard = () => `
+  <div class="col" style="gap:6px;margin-top:8px">
+    <span class="badge lime" style="align-self:flex-start">Phase 1 · test build</span>
+    <h1>Welcome to StyleOS</h1>
+    <p class="muted" style="margin:0">Your personal stylist. Outfits with prices, try-on on your photo, hair, fitness and a coach.</p>
+  </div>
+  <form class="card" data-form="onboard">
+    <div class="field"><label for="ob-name">Your name</label><input class="input" id="ob-name" name="name" autocomplete="given-name" value="${esc(S.settings.name)}" required></div>
+    <div class="grid2">
+      <div class="field"><label for="ob-gender">Dress for</label><select class="input" id="ob-gender" name="gender">${['Men', 'Women', 'Unisex'].map((g) => `<option ${S.settings.gender === g ? 'selected' : ''}>${g}</option>`).join('')}</select></div>
+      <div class="field"><label for="ob-city">City</label><input class="input" id="ob-city" name="city" value="${esc(S.settings.city)}"></div>
+    </div>
+    <div class="field"><label for="ob-key">Gemini API key (free)</label><input class="input" id="ob-key" name="key" type="password" autocomplete="off" spellcheck="false" value="${esc(S.settings.key)}" placeholder="Paste key"></div>
+    <p class="muted" style="margin:0">Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>. It stays on this phone only.</p>
+    <p class="small muted" style="margin:0">Privacy: photos you scan are sent to Google Gemini for analysis. On the free tier Google may use inputs to improve its products. Try-on photos go to a public Hugging Face Space. Use fitted clothes, not underwear.</p>
+    <button class="btn primary" type="submit">Start</button>
+    <button class="btn" type="button" data-act="skipOnboard">Look around without a key</button>
+  </form>`;
+
+V.home = () => {
+  const s = S.settings, l = S.looks[0], f = S.profile.face, b = S.profile.body;
+  const tp = todayPlan();
+  const posture = S.posture[0]?.score ?? b?.posture_score;
+  const mood = S.moods[today()];
+  const hello = new Date().getHours() < 12 ? 'Morning' : new Date().getHours() < 17 ? 'Afternoon' : 'Evening';
+  return `
+  <div class="row between">
+    <div><div class="muted">${esc(new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${esc(s.city)}</div><h1>${hello}${s.name ? ', ' + esc(s.name) : ''}</h1></div>
+    <a href="#settings" class="btn sm" aria-label="Settings" style="width:44px;height:44px;padding:0;border-radius:22px">${I(IC.gear)}</a>
+  </div>
+  ${l ? `
+  <section class="card hero" aria-label="Latest look">
+    <div class="row between"><span class="eyebrow">Latest look · ${esc(l.occasion)}</span><span class="badge dark">${l.items.length} pieces</span></div>
+    <h2 style="font-size:24px;line-height:1.15">${esc(l.title)}</h2>
+    <div class="row">${l.items.slice(0, 5).map((i) => `<span class="sw" style="background:${hex(i.hex)}" title="${esc(i.color_name)}"></span>`).join('')}<span style="margin-left:auto;font-weight:600">≈ ${inr(lookTotal(l))}</span></div>
+    <div class="row"><a href="#tryon" class="btn dark flex1">Try it on me</a><a href="#style" class="btn ghost-dark flex1">Open</a></div>
+  </section>` : `
+  <section class="card hero"><span class="eyebrow">Today's look</span><h2 style="font-size:24px">Get your first outfit</h2><p style="margin:0;font-size:14px">Pick an occasion, get a full look with prices and shop links.</p><a href="#style" class="btn dark">Open Outfit Lab</a></section>`}
+  <div class="grid2">
+    <a href="#glow" class="card" style="text-decoration:none;color:inherit"><span class="label">Grooming score</span><span class="big">${f ? clamp(f.grooming_score) : '—'}</span><span class="small" style="color:var(--lime)">${f ? esc(f.face_shape) + ' face' : 'Scan face to unlock'}</span></a>
+    <a href="#fit" class="card" style="text-decoration:none;color:inherit"><span class="label">Posture</span><span class="big">${posture != null ? clamp(posture) : '—'}</span>${posture != null ? `<span class="bar"><span style="width:${clamp(posture)}%;background:var(--lav)"></span></span>` : '<span class="small muted">Body scan to unlock</span>'}</a>
+    <a href="#fit" class="card" style="text-decoration:none;color:inherit"><span class="label">Workout today</span><span style="font-family:'Space Grotesk',sans-serif;font-size:20px;font-weight:700">${tp ? esc(tp.focus) : 'No plan yet'}</span><span class="small muted">${tp ? `${esc(tp.minutes)} min · ${streak()}-day streak` : 'Make one in Fit'}</span></a>
+    <div class="card"><span class="label">How you feel?</span><div class="row" style="gap:6px">${['Low', 'Okay', 'Good'].map((m) => `<button class="chip ${mood === m ? 'on' : ''}" style="flex:1;padding:0" data-act="mood" data-v="${m}" aria-pressed="${mood === m}">${m}</button>`).join('')}</div></div>
+  </div>
+  <a href="#fit" data-act="openCoach" class="card" style="flex-direction:row;align-items:center;text-decoration:none;color:inherit">
+    <span style="width:40px;height:40px;border-radius:20px;background:var(--lav);color:#0E0E10;display:flex;align-items:center;justify-content:center;flex:none">${I(IC.chat)}</span>
+    <span class="col" style="gap:2px"><b style="font-size:14px">Talk to your coach</b><span class="small muted">Confidence, interviews, body language</span></span>
+  </a>`;
+};
+
+V.style = () => `
+  <div class="row between"><h1>Outfit Lab</h1><span class="badge">Budget ${inr(S.settings.budget)}</span></div>
+  <div class="seg" role="tablist">${[['lab', 'Lab'], ['wardrobe', 'Wardrobe'], ['saved', 'Saved']].map(([k, l]) => `<button role="tab" aria-selected="${UI.seg === k}" class="${UI.seg === k ? 'on' : ''}" data-act="seg" data-v="${k}">${l}</button>`).join('')}</div>
+  ${UI.seg === 'lab' ? V.lab() : UI.seg === 'wardrobe' ? V.wardrobe() : V.saved()}`;
+
+V.lookCard = (l, idx, savedMode) => `
+  <section class="card">
+    <div class="row between"><h2>${esc(l.title)}</h2><span class="badge lime">${esc(l.occasion)}</span></div>
+    <span class="muted">${esc(l.why)}</span>
+    <div>${(l.items || []).map((i) => `
+      <div class="item">
+        <span class="tile" style="background:${hex(i.hex)}"></span>
+        <div style="flex:1;min-width:0">
+          <div class="row between"><b style="font-size:14px">${esc(i.name)}</b><b style="font-size:14px">${i.from_wardrobe ? '<span class="badge">Yours</span>' : inr(i.price_inr)}</b></div>
+          <div class="small muted">${esc(i.category)} · ${esc(i.color_name)}</div>
+          ${i.from_wardrobe ? '' : shopLinks(i.query || i.name)}
+        </div>
+      </div>`).join('')}</div>
+    <div class="row between" style="border-top:1px solid var(--line2);padding-top:10px"><span class="muted">Total · approx prices</span><span style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700">${inr(lookTotal(l))}</span></div>
+    ${(l.tips || []).length ? `<ul class="muted" style="margin:0;padding-left:18px">${list(l.tips)}</ul>` : ''}
+    <div class="row">
+      ${savedMode ? `<button class="btn sm danger" data-act="delSaved" data-i="${idx}">${I(IC.trash, 16)} Remove</button>` : `<button class="btn sm" data-act="saveLook">${S.saved.some((x) => x.id === l.id) ? 'Saved ✓' : 'Save look'}</button>`}
+      <a href="#tryon" class="btn sm primary flex1">Try on me</a>
+    </div>
+  </section>`;
+
+V.lab = () => `
+  <div class="chips" role="group" aria-label="Occasion">${OCC.map((o) => `<button class="chip ${UI.occ === o ? 'on' : ''}" aria-pressed="${UI.occ === o}" data-act="occ" data-v="${o}">${o}</button>`).join('')}</div>
+  <div class="field"><label for="notes">Notes (colour, event, mood)</label><input class="input" id="notes" data-bind="notes" value="${esc(UI.notes)}" placeholder="e.g. navy, evening reception, no black"></div>
+  <label class="row" style="min-height:44px"><input type="checkbox" data-bind="useWardrobe" ${UI.useWardrobe ? 'checked' : ''} style="width:22px;height:22px;accent-color:#C6F432"> <span>Use my wardrobe first (${S.wardrobe.length} items)</span></label>
+  <button class="btn primary" data-act="genLook">${I(IC.spark)} Style me for ${esc(UI.occ)}</button>
+  ${S.looks[0] ? V.lookCard(S.looks[0]) : `<div class="empty"><span class="muted">No look yet. Tap the button above.</span></div>`}`;
+
+V.wardrobe = () => `
+  <button class="btn primary" data-act="addItem">${I(IC.plus)} Add clothing photo</button>
+  ${S.wardrobe.length ? `<div class="gallery">${S.wardrobe.map((w, i) => `
+    <div class="g"><img data-blob="${esc(w.key)}" alt="${esc(w.name)}">
+      <div style="position:absolute;left:8px;top:8px" class="badge">${esc(w.category)}</div>
+      <div class="ga"><button class="btn sm primary flex1" data-act="garmFromW" data-i="${i}">Try on</button><button class="btn sm" aria-label="Delete ${esc(w.name)}" data-act="delItem" data-i="${i}">${I(IC.trash, 16)}</button></div>
+    </div>`).join('')}</div>` : `<div class="empty"><span class="muted">Photograph your clothes. AI tags them, and Outfit Lab can mix them in.</span></div>`}`;
+
+V.saved = () => S.saved.length ? S.saved.map((l, i) => V.lookCard(l, i, true)).join('') : `<div class="empty"><span class="muted">Saved looks show here.</span></div>`;
+
+V.tryon = () => `
+  <div class="row between"><h1>Try-on</h1><span class="badge">Free HF Space</span></div>
+  <div class="grid2">
+    <div class="col">
+      <span class="label">You (full body)</span>
+      <button class="photo" style="aspect-ratio:3/4;border:none;padding:0" data-act="pickPerson" aria-label="Choose your photo"><img data-blob="person" alt=""><span style="position:absolute">${I(IC.cam)}</span></button>
+    </div>
+    <div class="col">
+      <span class="label">Garment (top)</span>
+      <button class="photo" style="aspect-ratio:3/4;border:none;padding:0" data-act="pickGarm" aria-label="Choose garment image">${UI.garmKey ? `<img data-blob="${esc(UI.garmKey)}" alt="">` : `<span>${I(IC.plus)}</span>`}</button>
+    </div>
+  </div>
+  ${S.wardrobe.length ? `<button class="btn sm" data-act="garmSheet">Pick from wardrobe</button>` : ''}
+  <div class="field"><label for="gdesc">Garment description</label><input class="input" id="gdesc" data-bind="garmDesc" value="${esc(UI.garmDesc)}" placeholder="e.g. sky blue oxford shirt"></div>
+  <p class="small muted" style="margin:0">Works best for tops: shirts, tees, kurtas, jackets. Use a screenshot from a shop page as the garment. Your photo: plain wall, fitted clothes, arms down.</p>
+  <button class="btn primary" data-act="tryOn">${I(IC.spark)} Run try-on</button>
+  ${S.tryons.length ? `<h3>Results</h3><div class="gallery">${S.tryons.map((k, i) => `
+    <div class="g"><img data-blob="${esc(k)}" alt="Try-on result ${i + 1}">
+      <div class="ga"><a class="btn sm primary flex1" data-blob="${esc(k)}" download="styleos-tryon-${i + 1}.png">${I(IC.dl, 16)} Save</a><button class="btn sm" aria-label="Delete result" data-act="delTry" data-i="${i}">${I(IC.trash, 16)}</button></div>
+    </div>`).join('')}</div>` : ''}`;
+
+V.glow = () => {
+  const f = S.profile.face, b = S.profile.body;
+  const h = f?.hairstyles?.[UI.hair];
+  const sk = S.skin[today()] || {};
+  return `
+  <h1>Face &amp; Hair</h1>
+  ${f ? `
+  <section class="card" style="flex-direction:row;align-items:center;gap:14px">
+    <img data-blob="selfie" alt="Your selfie" style="width:84px;height:104px;object-fit:cover;border-radius:18px;background:#22222A;flex:none">
+    <div class="col" style="gap:4px;flex:1"><span class="label">Face shape</span><span style="font-family:'Space Grotesk',sans-serif;font-size:24px;font-weight:700">${esc(f.face_shape)}</span><span class="small muted">${esc(f.skin_tone)} · ${esc(f.skin_undertone)} undertone · ${esc(f.hair_type)}</span><button class="btn sm" style="align-self:flex-start" data-act="scanFace">Rescan</button></div>
+  </section>
+  <section class="card"><span class="label">Your colours</span><div class="row" style="flex-wrap:wrap">${(f.palette || []).map((p) => `<span class="col" style="align-items:center;gap:4px;width:48px"><span class="sw" style="background:${hex(p.hex)};border-color:var(--line)"></span><span class="small muted" style="text-align:center;font-size:10px">${esc(p.name)}</span></span>`).join('')}</div>${(f.avoid_colors || []).length ? `<span class="small muted">Avoid: ${esc(f.avoid_colors.join(', '))}</span>` : ''}</section>
+  <div class="chips">${(f.hairstyles || []).map((x, i) => `<button class="chip lime ${UI.hair === i ? 'on' : ''}" aria-pressed="${UI.hair === i}" data-act="hair" data-i="${i}">${esc(x.name)}</button>`).join('')}</div>
+  ${h ? `<section class="card light"><div class="row between"><span class="eyebrow">Barber card</span><span class="badge dark">Show at salon</span></div><h2 style="font-size:24px">${esc(h.name)}</h2>
+    <div class="grid2">${[['Sides', h.sides], ['Top', h.top], ['Fringe / part', h.fringe_or_part], ['Product', h.product]].map(([k, v]) => `<div style="background:#E4E4DF;border-radius:14px;padding:9px 10px"><div class="small" style="color:#4A4A52">${k}</div><b style="font-size:14px">${esc(v)}</b></div>`).join('')}</div>
+    <span class="small" style="color:#33333a">${esc(h.why)}</span></section>` : ''}
+  <section class="card"><div class="row between"><b>Skin &amp; grooming today</b><span class="badge lime">Score ${clamp(f.grooming_score)}</span></div>
+    <div>${(f.skincare || []).map((t, i) => `<button class="check" data-act="skin" data-i="${i}" aria-pressed="${!!sk[i]}"><span class="box ${sk[i] ? 'on' : ''}">${sk[i] ? I(IC.check, 14) : ''}</span>${esc(t)}</button>`).join('')}</div>
+    ${f.beard ? `<span class="small muted"><b style="color:var(--text)">Beard:</b> ${esc(f.beard)}</span>` : ''}
+    ${(f.grooming_tips || []).length ? `<ul class="small muted" style="margin:0;padding-left:18px">${list(f.grooming_tips)}</ul>` : ''}
+  </section>` : `
+  <div class="empty"><span style="color:var(--lime)">${I(IC.face, 40)}</span><b>Scan your face</b><span class="muted">Selfie in daylight, hair off forehead. Get face shape, colours, 3 hairstyles and a skin routine.</span><button class="btn primary" data-act="scanFace">${I(IC.cam)} Take or choose selfie</button></div>`}
+  <h2 style="margin-top:6px">Body &amp; fit</h2>
+  ${b ? `
+  <section class="card"><div class="row between"><b>${esc(b.body_shape)}</b><button class="btn sm" data-act="scanBody">Rescan</button></div>
+    <span class="small muted">${esc(b.build_note)}</span>
+    ${scoreBar('Posture', b.posture_score, 'var(--lav)')}
+    <span class="label">Fit rules</span><ul class="small" style="margin:0;padding-left:18px">${list(b.fit_rules)}</ul>
+    <span class="label">Best cuts</span><div class="chips">${(b.best_cuts || []).map((c) => `<span class="badge lime">${esc(c)}</span>`).join('')}</div>
+    <span class="label">Skip</span><div class="chips">${(b.avoid || []).map((c) => `<span class="badge">${esc(c)}</span>`).join('')}</div>
+  </section>` : `
+  <div class="empty"><b>Body scan</b><span class="muted">Full-body photo in fitted t-shirt and shorts or track pants. Not underwear. Gives fit rules and posture score.</span><button class="btn primary" data-act="scanBody">${I(IC.cam)} Choose photo</button></div>`}`;
+};
+
+V.fit = () => `
+  <h1>Fit &amp; Coach</h1>
+  <div class="seg" role="tablist">${[['plan', 'Plan'], ['posture', 'Posture'], ['coach', 'Coach']].map(([k, l]) => `<button role="tab" aria-selected="${UI.fitSeg === k}" class="${UI.fitSeg === k ? 'on' : ''}" data-act="fitSeg" data-v="${k}">${l}</button>`).join('')}</div>
+  ${UI.fitSeg === 'plan' ? V.plan() : UI.fitSeg === 'posture' ? V.posture() : V.coach()}`;
+
+V.plan = () => {
+  if (!S.plan) return `
+  <form class="card" data-form="plan">
+    <b>Make my weekly plan</b>
+    <div class="field"><label for="pg">Goal</label><select class="input" id="pg" name="goal">${['Build muscle', 'Lose fat', 'Stay fit', 'Better posture', 'Stamina for riding'].map((g) => `<option>${g}</option>`).join('')}</select></div>
+    <div class="grid3">
+      <div class="field"><label for="pp">Place</label><select class="input" id="pp" name="place"><option>Home</option><option>Gym</option></select></div>
+      <div class="field"><label for="pm">Minutes</label><select class="input" id="pm" name="minutes"><option>20</option><option selected>30</option><option>45</option><option>60</option></select></div>
+      <div class="field"><label for="pd">Days</label><select class="input" id="pd" name="days"><option>3</option><option selected>4</option><option>5</option></select></div>
+    </div>
+    <button class="btn primary" type="submit">${I(IC.spark)} Build plan</button>
+  </form>`;
+  const tp = todayPlan();
+  const ck = S.checks[today()] || {};
+  const done = Object.values(ck).filter(Boolean).length;
+  return `
+  <section class="card">
+    <div class="row between"><b>${esc(S.plan.title || 'Your week')}</b><span class="badge lime">Streak ${streak()}</span></div>
+    <div class="row" style="gap:6px;overflow-x:auto">${S.plan.weekly.map((d) => `<span class="badge ${d === tp ? 'lime' : ''}" style="${d === tp ? '' : 'background:#2A2A30;color:var(--text)'}">${esc(String(d.day).slice(0, 3))}</span>`).join('')}</div>
+  </section>
+  ${tp ? `<section class="card">
+    <div class="row between"><b>Today · ${esc(tp.focus)}</b><span class="small" style="color:var(--lime);font-weight:600">${done}/${tp.moves.length} done</span></div>
+    <div>${tp.moves.map((m, i) => `<button class="check" data-act="move" data-i="${i}" aria-pressed="${!!ck[i]}"><span class="box ${ck[i] ? 'on' : ''}">${ck[i] ? I(IC.check, 14) : ''}</span><span class="flex1">${esc(m.name)}</span><span class="muted">${esc(m.sets)}</span></button>`).join('')}</div>
+  </section>` : ''}
+  ${(S.plan.notes || []).length ? `<ul class="small muted" style="margin:0;padding-left:18px">${list(S.plan.notes)}</ul>` : ''}
+  <button class="btn sm danger" data-act="resetPlan" style="align-self:flex-start">New plan</button>`;
+};
+
+V.posture = () => `
+  <div class="card"><b>Posture &amp; body-language check</b><span class="muted">Stand side-on or face camera, relaxed. Get a score and 3 drills. Live camera coach comes in Phase 3.</span><button class="btn primary" data-act="postureCheck">${I(IC.cam)} Choose photo</button></div>
+  ${S.posture.length ? S.posture.slice(0, 5).map((p, i) => `
+  <section class="card">
+    <div class="row between"><span class="label">${esc(p.date)}</span><span class="badge ${i === 0 ? 'lime' : ''}">Score ${clamp(p.score)}</span></div>
+    ${i === 0 ? `<span class="label">Seen</span><ul class="small" style="margin:0;padding-left:18px">${list(p.observations)}</ul><span class="label">Drills</span><ul class="small" style="margin:0;padding-left:18px">${list(p.drills)}</ul>` : ''}
+  </section>`).join('') : ''}`;
+
+V.coach = () => `
+  <section class="card" style="gap:10px">
+    ${UI.crisis ? `<div class="help" role="alert"><b>You don't have to go through this alone.</b><br>Call Tele-MANAS <a href="tel:14416">14416</a> (free, 24x7) or emergency <a href="tel:112">112</a>, and reach out to someone you trust now.</div>` : ''}
+    ${S.chat.length ? '' : `<div class="bubble ai">Hi${S.settings.name ? ' ' + esc(S.settings.name) : ''}. I'm your coach for style, confidence and body language. What's coming up?</div>`}
+    ${S.chat.slice(-30).map((m) => `<div class="bubble ${m.role === 'user' ? 'me' : 'ai'}">${esc(m.text.replace(/\*\*/g, ''))}</div>`).join('')}
+    <div class="chips">${['Interview tips', 'Confidence before a date', 'Body-language drill', 'What to wear tonight'].map((q) => `<button class="chip" data-act="quick" data-v="${q}">${q}</button>`).join('')}</div>
+    <form class="row" data-form="chat"><label for="msg" class="sr">Message coach</label><input class="input" id="msg" name="msg" autocomplete="off" placeholder="Talk to coach…"><button class="btn primary" type="submit">Send</button></form>
+    ${S.chat.length ? `<button class="btn sm" data-act="clearChat" style="align-self:flex-start">Clear chat</button>` : ''}
+  </section>`;
+
+V.settings = () => {
+  const s = S.settings;
+  return `
+  <div class="row"><a href="#home" class="btn sm" aria-label="Back" style="width:44px;height:44px;padding:0;border-radius:22px">${I(IC.back)}</a><h1>Settings</h1></div>
+  <form class="card" data-form="settings">
+    <b>Profile</b>
+    <div class="field"><label for="s-name">Name</label><input class="input" id="s-name" name="name" value="${esc(s.name)}"></div>
+    <div class="grid2">
+      <div class="field"><label for="s-gender">Dress for</label><select class="input" id="s-gender" name="gender">${['Men', 'Women', 'Unisex'].map((g) => `<option ${s.gender === g ? 'selected' : ''}>${g}</option>`).join('')}</select></div>
+      <div class="field"><label for="s-city">City</label><input class="input" id="s-city" name="city" value="${esc(s.city)}"></div>
+    </div>
+    <div class="grid2">
+      <div class="field"><label for="s-budget">Budget per outfit (₹)</label><input class="input" id="s-budget" name="budget" type="number" inputmode="numeric" min="500" step="500" value="${esc(s.budget)}"></div>
+      <div class="field"><label for="s-style">Style</label><select class="input" id="s-style" name="style">${['Smart casual', 'Minimal', 'Streetwear', 'Classic', 'Ethnic', 'Sporty', 'Rugged'].map((g) => `<option ${s.style === g ? 'selected' : ''}>${g}</option>`).join('')}</select></div>
+    </div>
+    <b style="margin-top:6px">AI keys (stored on this phone only)</b>
+    <div class="field"><label for="s-key">Gemini API key</label><input class="input" id="s-key" name="key" type="password" autocomplete="off" spellcheck="false" value="${esc(s.key)}"></div>
+    <div class="field"><label for="s-model">Gemini model</label><div class="row"><select class="input flex1" id="s-model" name="model"><option value="">Auto (best Flash)</option>${s.model ? `<option selected>${esc(s.model)}</option>` : ''}</select><button class="btn sm" type="button" data-act="loadModels">Load</button></div></div>
+    <div class="field"><label for="s-hf">Hugging Face token (optional, try-on queue)</label><input class="input" id="s-hf" name="hfToken" type="password" autocomplete="off" spellcheck="false" value="${esc(s.hfToken)}"></div>
+    <div class="field"><label for="s-space">Try-on Space</label><input class="input" id="s-space" name="space" value="${esc(s.space)}" spellcheck="false"></div>
+    <button class="btn primary" type="submit">Save</button>
+    <button class="btn" type="button" data-act="testKey">Test Gemini key</button>
+  </form>
+  <section class="card">
+    <b>Your data</b>
+    <span class="small muted">Everything stays on this phone. Photos are sent to Gemini (Google) and the try-on Space only when you run a scan or try-on. Free-tier Gemini inputs may be used by Google to improve products.</span>
+    <div class="row"><button class="btn sm flex1" data-act="export">Export</button><button class="btn sm flex1" data-act="import">Import</button></div>
+    <button class="btn sm danger" data-act="wipe">Delete all data on this phone</button>
+  </section>
+  <p class="small muted" style="text-align:center">StyleOS ${VERSION}</p>`;
+};
+
+/* ---------- render ---------- */
+function render() {
+  let t = location.hash.slice(1) || 'home';
+  if (!S.onboarded) t = 'onboard';
+  if (!V[t] || ['lab', 'wardrobe', 'saved', 'plan', 'posture', 'coach', 'lookCard'].includes(t)) t = 'home';
+  $('#view').innerHTML = V[t]();
+  $('#nav').innerHTML = t === 'onboard' ? '' : navHTML(t);
+  $('#nav').hidden = t === 'onboard';
+  document.title = `StyleOS · ${t[0].toUpperCase() + t.slice(1)}`;
+  hydrate();
+}
+window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+
+/* ---------- actions ---------- */
+async function addPhoto(storeKey, max = 1024) {
+  const f = await pickFile();
+  if (!f) return null;
+  const jpg = await toJpeg(f, max);
+  await idb.put(storeKey, jpg);
+  if (urls.has(storeKey)) { URL.revokeObjectURL(urls.get(storeKey)); urls.delete(storeKey); }
+  return jpg;
+}
+
+const A = {
+  skipOnboard() { S.onboarded = true; save(); location.hash = 'home'; render(); },
+  mood(el) { S.moods[today()] = el.dataset.v; save(); render(); toast(el.dataset.v === 'Low' ? 'Thanks for sharing. Coach is here if you want to talk.' : 'Logged.'); },
+  openCoach() { UI.fitSeg = 'coach'; },
+  seg(el) { UI.seg = el.dataset.v; render(); },
+  fitSeg(el) { UI.fitSeg = el.dataset.v; render(); },
+  occ(el) { UI.occ = el.dataset.v; render(); },
+  hair(el) { UI.hair = Number(el.dataset.i); render(); },
+  async genLook() {
+    await run(`Styling ${UI.occ}…`, async () => {
+      const w = UI.useWardrobe && S.wardrobe.length ? S.wardrobe.map((x) => `- ${x.category}: ${x.name} (${x.color_name})`).join('\n') : '';
+      const r = await gemini({ prompt: P.outfit(UI.occ, UI.notes, w) });
+      if (!Array.isArray(r.items) || !r.items.length) throw new Error('No outfit returned. Try again.');
+      S.looks.unshift({ id: Date.now(), occasion: UI.occ, title: r.title || UI.occ, why: r.why || '', items: r.items, tips: r.tips || [] });
+      S.looks = S.looks.slice(0, 20);
+      UI.garmDesc = (r.items.find((i) => /shirt|tee|t-shirt|kurta|top|jacket/i.test(i.category)) || r.items[0]).name;
+      save(); render();
+    });
+  },
+  saveLook() {
+    const l = S.looks[0]; if (!l) return;
+    if (!S.saved.some((x) => x.id === l.id)) { S.saved.unshift(l); save(); toast('Look saved'); }
+    render();
+  },
+  delSaved(el) { S.saved.splice(Number(el.dataset.i), 1); save(); render(); },
+  async addItem() {
+    const key = 'w_' + Date.now();
+    const img = await addPhoto(key, 900);
+    if (!img) return;
+    await run('Tagging your item…', async () => {
+      let t = { category: 'Other', name: 'Item', color_name: '', hex: '#777777', style: '', occasions: [] };
+      try { t = { ...t, ...(await gemini({ prompt: P.tag(), images: [img] })) }; }
+      catch (e) { toast('Saved without AI tags: ' + e.message); }
+      S.wardrobe.unshift({ key, ...t });
+      save(); render();
+    });
+  },
+  async delItem(el) {
+    const i = Number(el.dataset.i), w = S.wardrobe[i];
+    if (!w || !confirm(`Delete ${w.name}?`)) return;
+    await idb.del(w.key); S.wardrobe.splice(i, 1); save(); render();
+  },
+  garmFromW(el) {
+    const w = S.wardrobe[Number(el.dataset.i)]; if (!w) return;
+    UI.garmKey = w.key; UI.garmDesc = `${w.color_name} ${w.name}`.trim();
+    closeSheet(); location.hash = 'tryon'; render();
+  },
+  garmSheet() {
+    sheet(`<div class="row between"><h2>Pick garment</h2><button class="btn sm" data-act="closeSheet">Close</button></div>
+      <div class="gallery">${S.wardrobe.map((w, i) => `<button class="g" style="border:none;padding:0" data-act="garmFromW" data-i="${i}" aria-label="${esc(w.name)}"><img data-blob="${esc(w.key)}" alt=""></button>`).join('')}</div>`);
+  },
+  closeSheet,
+  async pickPerson() { if (await addPhoto('person', 1024)) { toast('Photo saved on this phone'); render(); } },
+  async pickGarm() {
+    const key = 'g_' + Date.now();
+    if (await addPhoto(key, 1024)) { if (UI.garmKey?.startsWith('g_')) idb.del(UI.garmKey); UI.garmKey = key; render(); }
+  },
+  async tryOn() {
+    await run('Stitching your look…', async () => {
+      const person = await idb.get('person');
+      if (!person) throw new Error('Add your full-body photo first.');
+      const garm = UI.garmKey ? await idb.get(UI.garmKey) : null;
+      if (!garm) throw new Error('Add a garment image first.');
+      const { Client, handle_file } = await import(GRADIO);
+      const app = await Client.connect(S.settings.space || 'yisol/IDM-VTON', S.settings.hfToken ? { hf_token: S.settings.hfToken } : {});
+      const res = await app.predict('/tryon', {
+        dict: { background: handle_file(person), layers: [], composite: null },
+        garm_img: handle_file(garm),
+        garment_des: UI.garmDesc || 'shirt',
+        is_checked: true, is_checked_crop: false, denoise_steps: 30, seed: 42
+      });
+      const out = Array.isArray(res.data) ? res.data[0] : res.data;
+      const url = typeof out === 'string' ? out : out?.url;
+      if (!url) throw new Error('Try-on returned no image. Space may be busy, retry later.');
+      const blob = await (await fetch(url)).blob();
+      const k = 'tryon_' + Date.now();
+      await idb.put(k, blob);
+      S.tryons.unshift(k); save(); render(); toast('Try-on ready');
+    }, 'Free GPU queue, can take 1–3 min');
+  },
+  async delTry(el) {
+    const i = Number(el.dataset.i); const k = S.tryons[i];
+    if (!confirm('Delete this result?')) return;
+    await idb.del(k); S.tryons.splice(i, 1); save(); render();
+  },
+  async scanFace() {
+    const img = await addPhoto('selfie', 900);
+    if (!img) return;
+    await run('Reading your face shape…', async () => {
+      S.profile.face = await gemini({ prompt: P.face(), images: [img] });
+      UI.hair = 0; save(); render();
+    });
+  },
+  async scanBody() {
+    const img = await addPhoto('bodyscan', 1024);
+    if (!img) return;
+    await run('Measuring fit…', async () => {
+      S.profile.body = await gemini({ prompt: P.body(), images: [img] });
+      save(); render();
+    });
+  },
+  skin(el) {
+    const d = (S.skin[today()] ||= {}); const i = el.dataset.i; d[i] = !d[i]; save(); render();
+  },
+  move(el) {
+    const d = (S.checks[today()] ||= {}); const i = el.dataset.i; d[i] = !d[i]; save(); render();
+  },
+  resetPlan() { if (confirm('Replace your plan?')) { S.plan = null; save(); render(); } },
+  async postureCheck() {
+    const img = await addPhoto('posture', 900);
+    if (!img) return;
+    await run('Checking posture…', async () => {
+      const r = await gemini({ prompt: P.posture(), images: [img] });
+      S.posture.unshift({ date: today(), score: r.score, observations: r.observations || [], drills: r.drills || [] });
+      S.posture = S.posture.slice(0, 30); save(); render();
+    });
+  },
+  quick(el) { coachSend(el.dataset.v); },
+  clearChat() { S.chat = []; UI.crisis = false; save(); render(); },
+  async loadModels() {
+    const keyIn = $('#s-key'); if (keyIn) S.settings.key = keyIn.value.trim();
+    await run('Loading models…', async () => {
+      const ms = await listModels();
+      const sel = $('#s-model');
+      sel.innerHTML = `<option value="">Auto (${esc(pickModel(ms))})</option>` + ms.map((m) => `<option ${m === S.settings.model ? 'selected' : ''}>${esc(m)}</option>`).join('');
+      toast(`${ms.length} models found`);
+    });
+  },
+  async testKey() {
+    const keyIn = $('#s-key'); if (keyIn) { S.settings.key = keyIn.value.trim(); save(); }
+    await run('Testing key…', async () => {
+      const r = await gemini({ prompt: 'Reply with JSON {"ok":true}' });
+      toast(r.ok ? `Key works · ${S.settings.model}` : 'Key replied, but oddly');
+    });
+  },
+  export() {
+    const b = new Blob([JSON.stringify({ ...S, settings: { ...S.settings, key: '', hfToken: '' } }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `styleos-backup-${today()}.json`; a.click();
+    toast('Exported (keys and photos not included)');
+  },
+  async import() {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/json';
+    i.onchange = async () => {
+      try {
+        const data = JSON.parse(await i.files[0].text());
+        const keep = { key: S.settings.key, hfToken: S.settings.hfToken };
+        S = merge(clone(DEFAULTS), data); Object.assign(S.settings, keep); S.onboarded = true;
+        save(); render(); toast('Imported');
+      } catch { toast('Not a StyleOS backup file'); }
+    };
+    i.click();
+  },
+  async wipe() {
+    if (!confirm('Delete all StyleOS data and photos on this phone? This cannot be undone.')) return;
+    localStorage.removeItem(KEY); await idb.clear(); urls.clear();
+    S = clone(DEFAULTS); location.hash = ''; render(); toast('All data deleted');
+  }
+};
+
+async function coachSend(text) {
+  text = String(text || '').trim(); if (!text) return;
+  if (CRISIS.test(text)) UI.crisis = true;
+  S.chat.push({ role: 'user', text }); save(); render();
+  await run('Coach is thinking…', async () => {
+    const history = S.chat.slice(-13, -1).map((m) => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.text }] }));
+    const reply = await gemini({ prompt: text, json: false, system: `${COACH_SYS}\nUser profile:\n${profileText()}`, history });
+    S.chat.push({ role: 'model', text: reply }); S.chat = S.chat.slice(-60); save(); render();
+    const m = $('#msg'); m?.scrollIntoView({ block: 'end' });
+  });
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (el && A[el.dataset.act]) {
+    if (el.tagName === 'BUTTON') e.preventDefault();
+    A[el.dataset.act](el);
+  }
+  if (e.target.id === 'sheet') closeSheet();
+});
+document.addEventListener('input', (e) => {
+  const b = e.target.dataset?.bind; if (!b) return;
+  UI[b] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+});
+document.addEventListener('change', (e) => {
+  const b = e.target.dataset?.bind; if (b && e.target.type === 'checkbox') UI[b] = e.target.checked;
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('[data-form]'); if (!form) return;
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(form));
+  const kind = form.dataset.form;
+  if (kind === 'onboard') {
+    Object.assign(S.settings, { name: d.name.trim(), gender: d.gender, city: d.city.trim() || 'Mangalore', key: d.key.trim() });
+    S.onboarded = true; save();
+    if (S.settings.key) {
+      await run('Checking your key…', async () => { S.settings.model = pickModel(await listModels()); save(); toast(`Ready · ${S.settings.model}`); });
+    }
+    location.hash = 'home'; render();
+  } else if (kind === 'settings') {
+    Object.assign(S.settings, {
+      name: d.name.trim(), gender: d.gender, city: d.city.trim(), budget: Math.max(500, Number(d.budget) || 5000), style: d.style,
+      key: d.key.trim(), model: d.model, hfToken: d.hfToken.trim(), space: d.space.trim() || 'yisol/IDM-VTON'
+    });
+    save(); toast('Saved'); render();
+  } else if (kind === 'plan') {
+    await run('Building your week…', async () => {
+      const r = await gemini({ prompt: P.plan(d) });
+      if (!Array.isArray(r.weekly) || !r.weekly.length) throw new Error('No plan returned. Try again.');
+      r.weekly.forEach((x) => (x.moves = Array.isArray(x.moves) ? x.moves : []));
+      S.plan = r; save(); render();
+    });
+  } else if (kind === 'chat') {
+    const t = d.msg; form.reset(); coachSend(t);
+  }
+});
+
+/* ---------- boot ---------- */
+render();
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

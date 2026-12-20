@@ -1,0 +1,22 @@
+:root{--bg:#0E0E10;--text:#F2F2F0;--muted:#A8A8B0;--lime:#C6F432;--lav:#B8A7FF}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;background:var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center}
+main{max-width:360px;display:flex;flex-direction:column;align-items:center;gap:14px}
+.code{font-family:'Space Grotesk',system-ui,sans-serif;font-size:13px;font-weight:700;letter-spacing:2px;color:var(--lime);border:1px solid #2A2A30;border-radius:14px;padding:5px 12px}
+h1{font-family:'Space Grotesk',system-ui,sans-serif;font-size:28px;margin:0;letter-spacing:-.4px}
+p{margin:0;color:var(--muted);font-size:15px;line-height:1.5}
+a.btn{min-height:46px;border-radius:23px;background:var(--lime);color:#0E0E10;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;padding:0 22px}
+.scene{position:relative;width:220px;height:150px}
+.rail{position:absolute;left:10px;right:10px;top:16px;height:4px;border-radius:2px;background:#3a3a42}
+.hang{position:absolute;top:18px;width:70px;transform-origin:50% 0}
+.hang.a{left:34px;animation:sway 3.1s cubic-bezier(.45,.05,.4,1) infinite}
+.hang.b{left:116px;animation:sway 2.7s cubic-bezier(.45,.05,.4,1) -.9s infinite}
+.hang.c{left:75px;animation:drop 2.4s cubic-bezier(.3,.7,.3,1) infinite}
+.iron{position:absolute;left:30px;top:92px;animation:press 2.8s ease-in-out infinite}
+.dash{stroke-dasharray:6 6;animation:sew 1.2s linear infinite}
+@keyframes sway{0%{transform:rotate(8deg)}20%{transform:rotate(-6deg)}38%{transform:rotate(4.5deg)}55%{transform:rotate(-2.5deg)}72%{transform:rotate(1.2deg)}86%,100%{transform:rotate(8deg)}}
+@keyframes drop{0%,15%{transform:translateY(0) rotate(0)}35%{transform:translateY(46px) rotate(18deg);opacity:1}60%{transform:translateY(52px) rotate(24deg);opacity:0}61%{transform:translateY(-10px);opacity:0}80%,100%{transform:translateY(0);opacity:1}}
+@keyframes press{0%,100%{transform:translateX(0)}45%{transform:translateX(110px)}55%{transform:translateX(104px)}}
+@keyframes sew{to{stroke-dashoffset:-24}}
+@media (prefers-reduced-motion:reduce){.hang,.iron,.dash{animation:none!important}}
+.cf{width:100%;display:flex;justify-content:center;min-height:70px}
