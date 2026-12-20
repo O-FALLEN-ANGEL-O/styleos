@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="#0E0E10"><title>Privacy · StyleOS</title><style>body{margin:0;background:#0E0E10;color:#F2F2F0;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}main{max-width:680px;margin:0 auto;padding:32px 20px 64px}h1{font:800 32px/1.1 system-ui,sans-serif;font-stretch:112%;margin:0 0 6px}h2{font-size:19px;margin:28px 0 6px}p,li{color:#D6D6DA}a{color:#C6F432}.m{color:#A8A8B0;font-size:14px}table{width:100%;border-collapse:collapse;font-size:14px}td,th{border-bottom:1px solid #2A2A30;padding:8px 6px;text-align:left;vertical-align:top}th{color:#A8A8B0;font-weight:600}.back{display:inline-flex;min-height:44px;align-items:center;margin-bottom:12px}</style></head><body><main><a class="back" href="/">← Back to StyleOS</a><h1>Privacy</h1><p class="m">Last updated 20 December 2026. Run by Prajwal DL, Mangalore, Karnataka, India · <a href="mailto:contact@praxel.space">contact@praxel.space</a></p>
+<p>StyleOS is a personal stylist app. It has no accounts and no server database. What you add stays in your phone's browser storage unless you run an AI feature, which sends only what that feature needs.</p>
+<h2>What is stored, and where</h2>
+<table><tr><th>Data</th><th>Where</th><th>Kept for</th></tr>
+<tr><td>Profile (name, city, budget, style)</td><td>Your phone</td><td>Until you delete it</td></tr>
+<tr><td>Your API keys (Gemini, Hugging Face)</td><td>Your phone only, never sent to us</td><td>Until you delete it</td></tr>
+<tr><td>Photos: selfie, body scan, wardrobe, try-on, outfit ratings, progress</td><td>Your phone (IndexedDB)</td><td>Until you delete them. Ratings keep the latest 20.</td></tr>
+<tr><td>Looks, plans, packing lists, wishlist, chat, scores</td><td>Your phone</td><td>Until you delete them. Chat keeps the latest 60 messages, posture the latest 30 scores.</td></tr></table>
+<h2>What leaves your phone, and to whom</h2>
+<table><tr><th>Service</th><th>What is sent</th><th>When</th></tr>
+<tr><td>Google Gemini API</td><td>The photo or text for that feature, with your profile summary</td><td>When you scan, rate, generate a look or plan, or chat. On Google's free tier, Google may use inputs to improve its products.</td></tr>
+<tr><td>Hugging Face Space (yisol/IDM-VTON, public)</td><td>Your full-body photo and the garment image</td><td>Only when you run try-on</td></tr>
+<tr><td>Open-Meteo</td><td>Your city or trip destination name</td><td>To show weather (cached 30 min)</td></tr>
+<tr><td>jsDelivr CDN, Google Cloud Storage</td><td>A normal download request (your IP address)</td><td>To load the try-on client and the pose model</td></tr>
+<tr><td>Vercel (hosting)</td><td>Standard request logs (IP address, browser)</td><td>Every visit</td></tr></table>
+<p>The live posture coach and progress photos run entirely on your phone. Camera frames are never uploaded.</p>
+<h2>No tracking</h2><p>No analytics, no ads, no cookies. The only cookie is a maintenance bypass for the owner.</p>
+<h2>Your choices and rights</h2><ul><li><b>Export:</b> Settings → Export (keys and photos are left out).</li><li><b>Delete:</b> Settings → Delete all data, or delete single photos and items in the app.</li><li><b>Consent:</b> each upload happens only when you tap a button. You can use the app without any AI key.</li></ul>
+<p>We follow India's Digital Personal Data Protection Act, 2023 and the GDPR principles. Because data sits on your phone, we cannot see, copy or recover it.</p>
+<h2>Children</h2><p>StyleOS is for adults (18+). Do not upload photos of children.</p>
+<h2 id="security">Security</h2><p>HTTPS only, strict security headers and content policy, and no secrets in the app code. Report a vulnerability to <a href="mailto:contact@praxel.space">contact@praxel.space</a> (see <a href="/.well-known/security.txt">security.txt</a>). If a security incident affected users, we would notify them and CERT-In within the legal deadlines.</p>
+<h2>Changes</h2><p>We will update this page and its date if anything changes.</p></main></body></html>

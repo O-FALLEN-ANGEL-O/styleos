@@ -1,0 +1,198 @@
+[
+ {
+  "code": "400",
+  "slug": "400",
+  "title": "Seam came loose",
+  "message": "The request was stitched together wrong, so the server could not read it.",
+  "who": "you"
+ },
+ {
+  "code": "401",
+  "slug": "401",
+  "title": "Fitting room is locked",
+  "message": "You need to sign in before you can see this.",
+  "who": "you"
+ },
+ {
+  "code": "403",
+  "slug": "403",
+  "title": "Staff only",
+  "message": "You do not have access to this rack.",
+  "who": "admin"
+ },
+ {
+  "code": "404",
+  "slug": "404",
+  "title": "Not on the rack",
+  "message": "This page slipped off its hanger. The link may be old or mistyped.",
+  "who": "you"
+ },
+ {
+  "code": "405",
+  "slug": "405",
+  "title": "Wrong door",
+  "message": "That action is not allowed here.",
+  "who": "you"
+ },
+ {
+  "code": "408",
+  "slug": "408",
+  "title": "You took a while",
+  "message": "The connection went quiet before the request finished. Check your signal and try again.",
+  "who": "you"
+ },
+ {
+  "code": "413",
+  "slug": "413",
+  "title": "Too big for the bag",
+  "message": "That upload is larger than allowed. Use a smaller photo (under 10 MB).",
+  "who": "you"
+ },
+ {
+  "code": "429",
+  "slug": "429",
+  "title": "Slow down a little",
+  "message": "Too many requests in a short time. Wait a minute, then try again.",
+  "who": "wait"
+ },
+ {
+  "code": "500",
+  "slug": "500",
+  "title": "Torn at the seam",
+  "message": "Something broke on our side. It is not you.",
+  "who": "us"
+ },
+ {
+  "code": "502",
+  "slug": "502",
+  "title": "Delivery mix-up",
+  "message": "A server passed back a bad reply. This usually clears in a minute.",
+  "who": "wait"
+ },
+ {
+  "code": "503",
+  "slug": "503",
+  "title": "Pressing new stock",
+  "message": "StyleOS is down for maintenance. Your saved data on this phone is safe.",
+  "who": "wait"
+ },
+ {
+  "code": "504",
+  "slug": "504",
+  "title": "The tailor is slow today",
+  "message": "The server took too long to answer.",
+  "who": "wait"
+ },
+ {
+  "code": "520",
+  "slug": "520",
+  "title": "Host sent nonsense",
+  "message": "Cloudflare reached the server, but its reply made no sense.",
+  "who": "us"
+ },
+ {
+  "code": "521",
+  "slug": "521",
+  "title": "Shop is shut",
+  "message": "The server refused the connection. It may be restarting.",
+  "who": "wait"
+ },
+ {
+  "code": "522",
+  "slug": "522",
+  "title": "No answer at the door",
+  "message": "Cloudflare could not connect to the server in time.",
+  "who": "wait"
+ },
+ {
+  "code": "523",
+  "slug": "523",
+  "title": "Shop moved, no address",
+  "message": "Cloudflare cannot find a route to the server.",
+  "who": "us"
+ },
+ {
+  "code": "524",
+  "slug": "524",
+  "title": "Still stitching",
+  "message": "The server connected but took over 100 seconds to finish.",
+  "who": "wait"
+ },
+ {
+  "code": "525",
+  "slug": "525",
+  "title": "Lock handshake failed",
+  "message": "The secure (SSL) handshake between Cloudflare and the server failed.",
+  "who": "us"
+ },
+ {
+  "code": "526",
+  "slug": "526",
+  "title": "Lock certificate is wrong",
+  "message": "The server SSL certificate is invalid or expired.",
+  "who": "us"
+ },
+ {
+  "code": "530",
+  "slug": "530",
+  "title": "Front desk is closed",
+  "message": "Cloudflare could not reach the origin. Usually a DNS or tunnel problem on our side.",
+  "who": "us"
+ },
+ {
+  "code": "SSL",
+  "slug": "ssl",
+  "title": "Lock needs re-stitching",
+  "message": "The secure connection failed. The certificate may be expired, or your clock may be wrong.",
+  "who": "you"
+ },
+ {
+  "code": "DNS",
+  "slug": "cf-1000-dns",
+  "title": "Address book error",
+  "message": "DNS for this site is set up wrong (Cloudflare 1000, 1001 or 1016).",
+  "who": "us"
+ },
+ {
+  "code": "BLOCKED",
+  "slug": "cf-1006-blocked",
+  "title": "Access blocked",
+  "message": "A security rule blocked your network or country (Cloudflare 1006 to 1012, 1020). If this is a mistake, email us.",
+  "who": "admin"
+ },
+ {
+  "code": "1015",
+  "slug": "cf-1015-rate",
+  "title": "Rate limited",
+  "message": "Too many requests from your network. Wait a few minutes.",
+  "who": "wait"
+ },
+ {
+  "code": "1027",
+  "slug": "cf-1027-limit",
+  "title": "Daily limit reached",
+  "message": "This site hit its free plan limit for today. Back tomorrow.",
+  "who": "wait"
+ },
+ {
+  "code": "1101",
+  "slug": "cf-1101-worker",
+  "title": "Worker tripped",
+  "message": "A Cloudflare Worker crashed while handling your request.",
+  "who": "us"
+ },
+ {
+  "code": "1102",
+  "slug": "cf-1102-worker",
+  "title": "Worker ran out of room",
+  "message": "A Cloudflare Worker used too much CPU or memory.",
+  "who": "us"
+ },
+ {
+  "code": "OFFLINE",
+  "slug": "offline",
+  "title": "No signal",
+  "message": "You are offline. StyleOS opens from cache, but AI, weather and try-on need internet.",
+  "who": "you"
+ }
+]

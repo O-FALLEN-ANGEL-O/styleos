@@ -1,11 +1,11 @@
-// StyleOS — Phase 2. Vanilla ES module, no build step.
+// StyleOS. Vanilla ES module, no build step.
 // Keys live in localStorage on this device only. Images live in IndexedDB.
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0';
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const G = 'https://generativelanguage.googleapis.com/v1beta';
-const GRADIO = 'https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js';
+const GRADIO = 'https://cdn.jsdelivr.net/npm/@gradio/client@2.9.0/dist/index.min.js';
 const KEY = 'styleos.v1';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -316,14 +316,30 @@ async function run(msg, fn, sub) {
   catch (e) { console.error(e); toast(e?.message || String(e)); }
   finally { idle(); }
 }
-function sheet(html) { const s = $('#sheet'); s.firstElementChild.innerHTML = html; s.hidden = false; hydrate(); }
-function closeSheet() { $('#sheet').hidden = true; }
+let lastFocus = null;
+function sheet(html) {
+  const s = $('#sheet'); lastFocus = document.activeElement;
+  s.firstElementChild.innerHTML = html; s.hidden = false; hydrate();
+  s.querySelector('button, a, input, select')?.focus();
+}
+function closeSheet() { $('#sheet').hidden = true; lastFocus?.focus?.(); }
+function trapFocus(e) {
+  const box = !$('#live').hidden ? $('#live') : !$('#sheet').hidden ? $('#sheet') : null;
+  if (!box || e.key !== 'Tab') return;
+  const f = [...box.querySelectorAll('button, a[href], input, select, textarea')].filter((x) => !x.disabled && x.offsetParent !== null);
+  if (!f.length) return;
+  const first = f[0], last = f[f.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+document.addEventListener('keydown', trapFocus);
 
 const I = (d, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const IC = {
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   hanger: '<path d="M12 7a2 2 0 1 1 2-2M12 7v2l-9 7a1 1 0 0 0 .6 1.8h16.8a1 1 0 0 0 .6-1.8l-9-7"/>',
-  spark: '<path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>',
+  spark: '<path d="M4 20L16.5 7.5"/><ellipse cx="18.5" cy="5.5" rx="1.6" ry="2.6" transform="rotate(45 18.5 5.5)"/><path d="M17.5 6.5c3 2 3.5 6 .5 8.5s-7 2-8.5 5"/>',
+  mirror: '<rect x="6" y="2.5" width="12" height="16" rx="6"/><path d="M12 18.5V22M8.5 22h7M9.5 7.5l2-1.5"/>',
   face: '<circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01M8.5 15a4 4 0 0 0 7 0"/>',
   dumb: '<path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/>',
   chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
@@ -335,7 +351,7 @@ const IC = {
   back: '<path d="M15 18l-6-6 6-6"/>',
   dl: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'
 };
-const TABS = [['home', 'Home', IC.home], ['style', 'Style', IC.hanger], ['tryon', 'Try-on', IC.spark], ['glow', 'Glow', IC.face], ['fit', 'Fit', IC.dumb]];
+const TABS = [['home', 'Home', IC.home], ['style', 'Style', IC.hanger], ['tryon', 'Try-on', IC.mirror], ['glow', 'Glow', IC.face], ['fit', 'Fit', IC.dumb]];
 const navHTML = (t) => TABS.map(([id, label, ic]) => `<a href="#${id}" class="${t === id ? 'on' : ''}" ${t === id ? 'aria-current="page"' : ''}>${I(ic)}${label}</a>`).join('');
 const shopLinks = (q, extra = '') => {
   const e = encodeURIComponent(q);
@@ -364,7 +380,6 @@ const V = {};
 
 V.onboard = () => `
   <div class="col" style="gap:6px;margin-top:8px">
-    <span class="badge lime" style="align-self:flex-start">v1.2 · test build</span>
     <h1>Welcome to StyleOS</h1>
     <p class="muted" style="margin:0">Your personal stylist. Outfits with prices, try-on on your photo, hair, fitness and a coach.</p>
   </div>
@@ -376,7 +391,7 @@ V.onboard = () => `
     </div>
     <div class="field"><label for="ob-key">Gemini API key (free)</label><input class="input" id="ob-key" name="key" type="password" autocomplete="off" spellcheck="false" value="${esc(S.settings.key)}" placeholder="Paste key"></div>
     <p class="muted" style="margin:0">Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>. It stays on this phone only.</p>
-    <p class="small muted" style="margin:0">Privacy: photos you scan are sent to Google Gemini for analysis. On the free tier Google may use inputs to improve its products. Try-on photos go to a public Hugging Face Space. Use fitted clothes, not underwear.</p>
+    <p class="small muted" style="margin:0">Photos you scan go to Google Gemini; try-on photos go to a public Hugging Face Space. On the free tier Google may use inputs to improve its products. For adults 18+. Use fitted clothes, not underwear. By starting you agree to the <a href="terms.html">Terms</a> and <a href="privacy.html">Privacy</a> notice.</p>
     <button class="btn primary" type="submit">Start</button>
     <button class="btn" type="button" data-act="skipOnboard">Look around without a key</button>
   </form>`;
@@ -401,19 +416,22 @@ V.home = () => {
     <div class="row"><a href="#tryon" class="btn dark flex1">Try it on me</a><a href="#style" class="btn ghost-dark flex1">Open</a></div>
   </section>` : `
   <section class="card hero"><span class="eyebrow">Today's look</span><h2 style="font-size:24px">Get your first outfit</h2><p style="margin:0;font-size:14px">Pick an occasion, get a full look with prices and shop links.</p><a href="#style" class="btn dark">Open Outfit Lab</a></section>`}
-  <div class="grid2">
-    <a href="#glow" class="card" style="text-decoration:none;color:inherit"><span class="label">Grooming score</span><span class="big">${f ? clamp(f.grooming_score) : '—'}</span><span class="small" style="color:var(--lime)">${f ? esc(f.face_shape) + ' face' : 'Scan face to unlock'}</span></a>
-    <a href="#fit" class="card" style="text-decoration:none;color:inherit"><span class="label">Posture</span><span class="big">${posture != null ? clamp(posture) : '—'}</span>${posture != null ? `<span class="bar"><span style="width:${clamp(posture)}%;background:var(--lav)"></span></span>` : '<span class="small muted">Body scan to unlock</span>'}</a>
-    <a href="#fit" class="card" style="text-decoration:none;color:inherit"><span class="label">Workout today</span><span style="font-family:'Space Grotesk',sans-serif;font-size:20px;font-weight:700">${tp ? esc(tp.focus) : 'No plan yet'}</span><span class="small muted">${tp ? `${esc(tp.minutes)} min · ${streak()}-day streak` : 'Make one in Fit'}</span></a>
-    <div class="card"><span class="label">How you feel?</span><div class="row" style="gap:6px">${['Low', 'Okay', 'Good'].map((m) => `<button class="chip ${mood === m ? 'on' : ''}" style="flex:1;padding:0" data-act="mood" data-v="${m}" aria-pressed="${mood === m}">${m}</button>`).join('')}</div></div>
-  </div>
-  <a href="#fit" data-act="openCoach" class="card" style="flex-direction:row;align-items:center;text-decoration:none;color:inherit">
-    <span style="width:40px;height:40px;border-radius:20px;background:var(--lav);color:#0E0E10;display:flex;align-items:center;justify-content:center;flex:none">${I(IC.chat)}</span>
-    <span class="col" style="gap:2px"><b style="font-size:14px">Talk to your coach</b><span class="small muted">Confidence, interviews, body language</span></span>
-  </a>
-  <a href="#style" data-act="openRate" class="card" style="flex-direction:row;align-items:center;text-decoration:none;color:inherit">
-    <span style="width:40px;height:40px;border-radius:20px;background:var(--lime);color:#0E0E10;display:flex;align-items:center;justify-content:center;flex:none">${I(IC.cam)}</span>
-    <span class="col" style="gap:2px"><b style="font-size:14px">Rate my fit</b><span class="small muted">${S.rates[0] ? `Last: ${clamp(S.rates[0].score)} · ${esc(S.rates[0].verdict)}` : 'Snap what you wear, get a score and fixes'}</span></span>
+  <section class="card today" aria-label="Today">
+    <div class="row between"><h2>Today</h2><span class="small muted">${mood ? `Feeling ${esc(mood.toLowerCase())}` : 'How do you feel?'}</span></div>
+    <div class="row" style="gap:6px" role="group" aria-label="Mood">${['Low', 'Okay', 'Good'].map((m) => `<button class="chip ${mood === m ? 'on' : ''}" style="flex:1;padding:0" data-act="mood" data-v="${m}" aria-pressed="${mood === m}">${m}</button>`).join('')}</div>
+    <a class="trow" href="#glow"><span class="tl">Grooming</span><span class="tv">${f ? `<b>${clamp(f.grooming_score)}</b><span class="muted"> · ${esc(f.face_shape)} face</span>` : '<span class="lk">Scan face</span>'}</span></a>
+    <a class="trow" href="#fit" data-act="openPosture"><span class="tl">Posture</span><span class="tv">${posture != null ? `<span class="bar" style="width:84px;flex:none"><span style="width:${clamp(posture)}%;background:var(--lav)"></span></span><b>${clamp(posture)}</b>` : '<span class="lk">Start live coach</span>'}</span></a>
+    <a class="trow" href="#fit" data-act="openPlan"><span class="tl">Workout</span><span class="tv">${tp ? `<b>${esc(tp.focus)}</b><span class="muted"> · ${esc(tp.minutes)} min · ${streak()}-day streak</span>` : '<span class="lk">Make a plan</span>'}</span></a>
+  </section>
+  <section class="card" style="padding:4px 14px" aria-label="Shortcuts">
+    <a href="#style" data-act="openRate" class="srow">
+      <span class="sic" style="background:var(--lime)">${I(IC.cam)}</span>
+      <span class="col" style="gap:2px;flex:1;min-width:0"><b style="font-size:14px">Rate my fit</b><span class="small muted">${S.rates[0] ? `Last ${clamp(S.rates[0].score)} · ${esc(S.rates[0].verdict)}` : 'Snap what you wear, get a score and fixes'}</span></span>
+    </a>
+    <a href="#fit" data-act="openCoach" class="srow">
+      <span class="sic" style="background:var(--lav)">${I(IC.chat)}</span>
+      <span class="col" style="gap:2px;flex:1;min-width:0"><b style="font-size:14px">Talk to your coach</b><span class="small muted">Confidence, interviews, body language</span></span>
+    </a>
   </a>`;
 };
 
@@ -460,7 +478,7 @@ V.lookCard = (l, idx, savedMode) => `
           ${i.from_wardrobe ? '' : shopLinks(i.query || i.name, `<button class="wish ${S.wishlist.some((w) => w.name === i.name) ? 'on' : ''}" data-act="wish" data-src="${savedMode ? 'saved' : 'look'}" data-l="${savedMode ? idx : 0}" data-i="${(l.items || []).indexOf(i)}" aria-label="Add ${esc(i.name)} to wishlist" aria-pressed="${S.wishlist.some((w) => w.name === i.name)}">♡ Wish</button>`)}
         </div>
       </div>`).join('')}</div>
-    <div class="row between" style="border-top:1px solid var(--line2);padding-top:10px"><span class="muted">Total · approx prices</span><span style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700">${inr(lookTotal(l))}</span></div>
+    <div class="row between" style="border-top:1px solid var(--line2);padding-top:10px"><span class="muted">Total · approx prices</span><span style="font-family:var(--fd);font-size:22px;font-weight:700">${inr(lookTotal(l))}</span></div>
     ${(l.tips || []).length ? `<ul class="muted" style="margin:0;padding-left:18px">${list(l.tips)}</ul>` : ''}
     <div class="row">
       ${savedMode ? `<button class="btn sm danger" data-act="delSaved" data-i="${idx}">${I(IC.trash, 16)} Remove</button>` : `<button class="btn sm" data-act="saveLook">${S.saved.some((x) => x.id === l.id) ? 'Saved ✓' : 'Save look'}</button>`}
@@ -609,7 +627,7 @@ V.glow = () => {
   ${f ? `
   <section class="card" style="flex-direction:row;align-items:center;gap:14px">
     <img data-blob="selfie" alt="Your selfie" style="width:84px;height:104px;object-fit:cover;border-radius:18px;background:#22222A;flex:none">
-    <div class="col" style="gap:4px;flex:1"><span class="label">Face shape</span><span style="font-family:'Space Grotesk',sans-serif;font-size:24px;font-weight:700">${esc(f.face_shape)}</span><span class="small muted">${esc(f.skin_tone)} · ${esc(f.skin_undertone)} undertone · ${esc(f.hair_type)}</span><button class="btn sm" style="align-self:flex-start" data-act="scanFace">Rescan</button></div>
+    <div class="col" style="gap:4px;flex:1"><span class="label">Face shape</span><span style="font-family:var(--fd);font-size:24px;font-weight:700">${esc(f.face_shape)}</span><span class="small muted">${esc(f.skin_tone)} · ${esc(f.skin_undertone)} undertone · ${esc(f.hair_type)}</span><button class="btn sm" style="align-self:flex-start" data-act="scanFace">Rescan</button></div>
   </section>
   <section class="card"><span class="label">Your colours</span><div class="row" style="flex-wrap:wrap">${(f.palette || []).map((p) => `<span class="col" style="align-items:center;gap:4px;width:48px"><span class="sw" style="background:${hex(p.hex)};border-color:var(--line)"></span><span class="small muted" style="text-align:center;font-size:10px">${esc(p.name)}</span></span>`).join('')}</div>${(f.avoid_colors || []).length ? `<span class="small muted">Avoid: ${esc(f.avoid_colors.join(', '))}</span>` : ''}</section>
   <div class="chips">${(f.hairstyles || []).map((x, i) => `<button class="chip lime ${UI.hair === i ? 'on' : ''}" aria-pressed="${UI.hair === i}" data-act="hair" data-i="${i}">${esc(x.name)}</button>`).join('')}</div>
@@ -730,7 +748,7 @@ V.settings = () => {
     <div class="row"><button class="btn sm flex1" data-act="export">Export</button><button class="btn sm flex1" data-act="import">Import</button></div>
     <button class="btn sm danger" data-act="wipe">Delete all data on this phone</button>
   </section>
-  <p class="small muted" style="text-align:center">StyleOS ${VERSION}</p>`;
+  <p class="small muted" style="text-align:center"><a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a> · <a href="mailto:contact@praxel.space">contact@praxel.space</a><br>StyleOS ${VERSION} · © ${new Date().getFullYear()} Prajwal DL</p>`;
 };
 
 /* ---------- render ---------- */
@@ -760,6 +778,8 @@ const A = {
   skipOnboard() { S.onboarded = true; save(); location.hash = 'home'; render(); getWeather().then((ch) => ch && render()); },
   mood(el) { S.moods[today()] = el.dataset.v; save(); render(); toast(el.dataset.v === 'Low' ? 'Thanks for sharing. Coach is here if you want to talk.' : 'Logged.'); },
   openCoach() { UI.fitSeg = 'coach'; },
+  openPosture() { UI.fitSeg = 'posture'; },
+  openPlan() { UI.fitSeg = 'plan'; },
   openRate() { UI.seg = 'rate'; },
   async wxRefresh() { await run('Updating weather…', async () => { if (!(await getWeather(true))) throw new Error('Weather unavailable right now. Try later.'); render(); }); },
   async planWeek() {
@@ -901,7 +921,7 @@ const A = {
       const garm = UI.garmKey ? await idb.get(UI.garmKey) : null;
       if (!garm) throw new Error('Add a garment image first.');
       const { Client, handle_file } = await import(GRADIO);
-      const app = await Client.connect(S.settings.space || 'yisol/IDM-VTON', S.settings.hfToken ? { hf_token: S.settings.hfToken } : {});
+      const app = await Client.connect(S.settings.space || 'yisol/IDM-VTON', S.settings.hfToken ? { token: S.settings.hfToken } : {});
       const res = await app.predict('/tryon', {
         dict: { background: handle_file(person), layers: [], composite: null },
         garm_img: handle_file(garm),
@@ -998,11 +1018,11 @@ const A = {
 
 /* ---------- share card ---------- */
 async function lookCardImage(l) {
-  try { await document.fonts.load('700 64px "Space Grotesk"'); await document.fonts.load('500 32px Inter'); } catch {}
+  try { await document.fonts.load('800 64px Archivo'); await document.fonts.load('600 32px Figtree'); } catch {}
   const items = (l.items || []).slice(0, 7);
   const W = 1080, H = Math.max(1080, 430 + items.length * 120 + 230), c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d');
-  const SG = '"Space Grotesk", system-ui, sans-serif', IN = 'Inter, system-ui, sans-serif';
+  const SG = 'Archivo, system-ui, sans-serif', IN = 'Figtree, system-ui, sans-serif';
   x.fillStyle = '#0E0E10'; x.fillRect(0, 0, W, H);
   x.fillStyle = '#C6F432'; x.beginPath(); x.roundRect(64, 64, W - 128, 300, 48); x.fill();
   x.fillStyle = '#0E0E10'; x.font = `600 30px ${IN}`; x.fillText(String(l.occasion || 'Look').toUpperCase(), 112, 140);
@@ -1038,7 +1058,7 @@ const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 
 function liveUI(msg) { $('#live-cue').textContent = msg; }
 async function startLive() {
   if (!navigator.mediaDevices?.getUserMedia) { toast('Camera not supported in this browser.'); return; }
-  $('#live').hidden = false; liveUI('Starting camera…'); $('#live-score').textContent = '--';
+  lastFocus = document.activeElement; $('#live').hidden = false; $('#live [data-act=liveStop]').focus(); liveUI('Starting camera…'); $('#live-score').textContent = '--';
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
     const v = $('#live-v'); v.srcObject = stream; await v.play();
@@ -1122,7 +1142,7 @@ function stopLive() {
   }
   live = null;
   const v = $('#live-v'); if (v) v.srcObject = null;
-  $('#live').hidden = true;
+  if (!$('#live').hidden) { $('#live').hidden = true; lastFocus?.focus?.(); }
 }
 function finishLive(early) {
   if (!live) return stopLive();
@@ -1217,6 +1237,8 @@ document.addEventListener('submit', async (e) => {
 });
 
 /* ---------- boot ---------- */
+console.log('%cStop!', 'color:#FF8A5B;font:700 28px system-ui');
+console.log('%cIf someone told you to paste code here, it can steal your API keys and photos. Close this panel.', 'font:16px system-ui');
 render();
 if (S.weather && !S.weather.now) S.weather = null;
 if (S.onboarded) getWeather().then((ch) => { if (ch && ['', '#home', '#style'].includes(location.hash)) render(); });
