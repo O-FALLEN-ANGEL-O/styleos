@@ -1,4 +1,4 @@
-# StyleOS — Launch checklist (v1.1.0, Phase 2)
+# StyleOS — Launch checklist (v1.2.0)
 
 Personal-use app, not public. Status: ✅ done · ⚠️ partial · ⏳ later phase
 
@@ -8,7 +8,7 @@ Personal-use app, not public. Status: ✅ done · ⚠️ partial · ⏳ later ph
 - ✅ No analytics, no trackers, `noindex` + robots.txt Disallow
 - ✅ Live camera coach runs fully on device; frames never leave the phone; camera stops on Stop, Escape or app hidden
 - ✅ Progress photos never uploaded
-- ✅ Weather: only city name sent to Open-Meteo
+- ✅ Weather: only city / destination name sent to Open-Meteo; cached 30 min; card hides itself if the service fails
 - ✅ Body photo guidance: fitted clothes, not underwear
 - ⚠️ IDM-VTON is CC BY-NC-SA: personal / non-commercial use only
 
@@ -41,7 +41,7 @@ Personal-use app, not public. Status: ✅ done · ⚠️ partial · ⏳ later ph
 ## Accessibility
 - ✅ Real buttons/links/labels, aria-pressed on toggles, aria-current on nav
 - ✅ Touch targets ≥ 44 px, focus-visible ring, contrast ≥ 4.5:1 on text
-- ✅ prefers-reduced-motion stops loader and error animations
+- ✅ prefers-reduced-motion stops loader, weather and error animations
 - ✅ Dialog sheet closes on Escape / backdrop
 
 ## Error pages and verification

@@ -1,7 +1,7 @@
 // StyleOS — Phase 2. Vanilla ES module, no build step.
 // Keys live in localStorage on this device only. Images live in IndexedDB.
 
-const VERSION = '1.1.0-phase2';
+const VERSION = '1.2.0';
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0';
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const G = 'https://generativelanguage.googleapis.com/v1beta';
@@ -22,6 +22,7 @@ const DEFAULTS = {
   looks: [], saved: [], wardrobe: [], tryons: [],
   plan: null, checks: {}, skin: {}, moods: {}, chat: [], posture: [],
   rates: [], wishlist: [], progress: [], weather: null,
+  week: null, weekOcc: {}, pack: null,
   onboarded: false
 };
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -41,7 +42,7 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch { toast('Storage full. Export, then clear old data in Settings.'); }
 }
-const UI = { seg: 'lab', occ: 'Office', notes: '', useWardrobe: false, garmKey: null, garmDesc: '', fitSeg: 'plan', hair: 0, lookIdx: 0, crisis: false };
+const UI = { anchor: null, packActs: ['Casual'], seg: 'lab', occ: 'Office', notes: '', useWardrobe: false, garmKey: null, garmDesc: '', fitSeg: 'plan', hair: 0, lookIdx: 0, crisis: false };
 
 /* ---------- IndexedDB for images ---------- */
 const idb = (() => {
@@ -168,22 +169,73 @@ function profileText() {
 }
 
 /* ---------- weather (Open-Meteo, free, no key) ---------- */
-const WX = (c) => (c === 0 ? 'Clear' : c <= 3 ? 'Cloudy' : c <= 48 ? 'Foggy' : c <= 67 ? 'Rain' : c <= 77 ? 'Cold' : c <= 82 ? 'Showers' : 'Storm');
-const wxText = () => { const w = S.weather; return w ? `${w.t}°C now, max ${w.max}°C, ${WX(w.code)}, humidity ${w.rh}%, rain chance ${w.rain}%` : ''; };
+const WX = (c) => (c === 0 ? 'Clear' : c <= 2 ? 'Partly cloudy' : c === 3 ? 'Cloudy' : c <= 48 ? 'Foggy' : c <= 57 ? 'Drizzle' : c <= 67 ? 'Rain' : c <= 77 ? 'Cold' : c <= 82 ? 'Showers' : 'Thunderstorm');
+const wxKind = (c, day = true) => (c === 0 ? (day ? 'sun' : 'moon') : c <= 2 ? (day ? 'partly' : 'partlyN') : c === 3 ? 'cloud' : c <= 48 ? 'fog' : c <= 67 || (c >= 80 && c <= 82) ? 'rain' : c <= 77 ? 'cloud' : 'storm');
+const wxText = () => {
+  const w = S.weather; if (!w?.now) return '';
+  const nextRain = Math.max(w.today.rain, ...w.hours.map((h) => h.rain));
+  return `${w.now.t}°C (feels ${w.now.feels}°C), ${WX(w.now.code)}, humidity ${w.now.rh}%, today ${w.today.min}–${w.today.max}°C, rain chance ${nextRain}%, UV ${w.today.uv}`;
+};
+async function geocode(name) {
+  const city = String(name || '').split(',')[0].trim(); if (!city) return null;
+  const g = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=10`)).json();
+  const rs = g.results || [];
+  const byPop = (a, b) => (b.population || 0) - (a.population || 0);
+  return rs.filter((r) => r.country_code === 'IN').sort(byPop)[0] || [...rs].sort(byPop)[0] || null;
+}
+async function fetchForecast(name) {
+  const p = await geocode(name); if (!p) return null;
+  const q = 'current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day'
+    + '&hourly=temperature_2m,precipitation_probability,weather_code,is_day'
+    + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,sunrise,sunset'
+    + '&timezone=auto&forecast_days=7';
+  const f = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&${q}`)).json();
+  if (!f.current || !f.daily) return null;
+  const R = Math.round, H = f.hourly, D = f.daily;
+  let i0 = H.time.findIndex((t) => t >= f.current.time.slice(0, 13)); if (i0 < 0) i0 = 0;
+  const hours = H.time.slice(i0 + 1, i0 + 13).map((t, k) => ({ h: t.slice(11, 13), t: R(H.temperature_2m[i0 + 1 + k]), rain: H.precipitation_probability[i0 + 1 + k] ?? 0, code: H.weather_code[i0 + 1 + k], day: !!H.is_day[i0 + 1 + k] }));
+  const days = D.time.map((d, k) => ({ date: d, code: D.weather_code[k], max: R(D.temperature_2m_max[k]), min: R(D.temperature_2m_min[k]), rain: D.precipitation_probability_max[k] ?? 0 }));
+  return {
+    city: name, place: p.name, at: Date.now(),
+    now: { t: R(f.current.temperature_2m), feels: R(f.current.apparent_temperature), rh: R(f.current.relative_humidity_2m), code: f.current.weather_code, wind: R(f.current.wind_speed_10m), day: !!f.current.is_day },
+    today: { max: days[0].max, min: days[0].min, rain: days[0].rain, uv: R(D.uv_index_max?.[0] ?? 0), sunrise: (D.sunrise?.[0] || '').slice(11, 16), sunset: (D.sunset?.[0] || '').slice(11, 16) },
+    hours, days
+  };
+}
 async function getWeather(force) {
   const w = S.weather;
-  if (!force && w && Date.now() - w.at < 3600e3 && w.city === S.settings.city) return false;
-  try {
-    const city = S.settings.city.split(',')[0].trim();
-    const g = await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=10`)).json();
-    const rs = g.results || [];
-    const p = rs.filter((r) => r.country_code === 'IN').sort((a, b) => (b.population || 0) - (a.population || 0))[0] || [...rs].sort((a, b) => (b.population || 0) - (a.population || 0))[0];
-    if (!p) return false;
-    const f = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&current=temperature_2m,relative_humidity_2m,weather_code&daily=precipitation_probability_max,temperature_2m_max&timezone=auto&forecast_days=1`)).json();
-    if (!f.current) return false;
-    S.weather = { city: S.settings.city, at: Date.now(), t: Math.round(f.current.temperature_2m), rh: Math.round(f.current.relative_humidity_2m), code: f.current.weather_code, rain: f.daily?.precipitation_probability_max?.[0] ?? 0, max: Math.round(f.daily?.temperature_2m_max?.[0] ?? f.current.temperature_2m) };
-    save(); return true;
-  } catch { return false; }
+  if (!force && w?.now && Date.now() - w.at < 30 * 60e3 && w.city === S.settings.city) return false;
+  try { const f = await fetchForecast(S.settings.city); if (!f) { UI.wxFail = true; return !w; } S.weather = f; UI.wxFail = false; save(); return true; }
+  catch { UI.wxFail = true; return !w; }
+}
+function wearTip(w) {
+  const t = w.now.feels, rain = Math.max(w.today.rain, ...w.hours.slice(0, 8).map((h) => h.rain));
+  let tip = rain >= 50 ? 'Rain likely: quick-dry fabric, dark bottoms, no suede, carry an umbrella'
+    : t >= 33 ? 'Hot: linen or cotton, light colours, loose fit, breathable shoes'
+    : t >= 27 && w.now.rh >= 70 ? 'Humid: breathable cotton, skip polyester, light sneakers'
+    : t >= 22 ? 'Mild: tee or shirt, light layer for the evening'
+    : 'Cool: add an overshirt or light jacket';
+  if (w.today.uv >= 8) tip += '. UV high: sunglasses + SPF';
+  return tip;
+}
+// Hand-drawn weather glyphs. Motion is slow and uneven on purpose so it reads as weather, not a spinner.
+function wxIcon(kind, size = 64, anim = true) {
+  const a = anim ? ' wxa' : '';
+  const sun = (cx, cy, r) => `<g class="wx-sun${a}"><circle cx="${cx}" cy="${cy}" r="${r}" fill="#FFD23F"/><g class="wx-rays" stroke="#FFD23F" stroke-width="2.4" stroke-linecap="round">${[0, 45, 90, 135, 180, 225, 270, 315].map((d) => { const rad = d * Math.PI / 180, r1 = r + 4, r2 = r + 8.5; return `<line x1="${(cx + Math.cos(rad) * r1).toFixed(1)}" y1="${(cy + Math.sin(rad) * r1).toFixed(1)}" x2="${(cx + Math.cos(rad) * r2).toFixed(1)}" y2="${(cy + Math.sin(rad) * r2).toFixed(1)}"/>`; }).join('')}</g></g>`;
+  const moon = (cx, cy) => `<g class="wx-moon${a}"><path d="M${cx + 6} ${cy - 11}a12 12 0 1 0 8 19 10 10 0 0 1-8-19z" fill="#E9E4FF"/><circle class="wx-star" cx="${cx - 10}" cy="${cy - 10}" r="1.4" fill="#F2F2F0"/><circle class="wx-star s2" cx="${cx + 12}" cy="${cy + 10}" r="1.1" fill="#F2F2F0"/></g>`;
+  const cloud = (dx, dy, fill, cls = '') => `<path class="wx-cloud${a} ${cls}" transform="translate(${dx} ${dy})" d="M14 36h20.5a8 8 0 0 0 .8-16 11 11 0 0 0-21.2 2.3A7 7 0 0 0 14 36z" fill="${fill}"/>`;
+  const drops = `<g stroke="#5BE3FF" stroke-width="2.4" stroke-linecap="round">${[[17, 0], [25, 1], [33, 2]].map(([x, i]) => `<line class="wx-drop${a} d${i}" x1="${x}" y1="39" x2="${x - 2}" y2="44"/>`).join('')}</g>`;
+  const body = {
+    sun: sun(24, 24, 8.5),
+    moon: moon(22, 24),
+    partly: sun(18, 18, 7) + cloud(4, 6, '#F2F2F0'),
+    partlyN: moon(16, 18) + cloud(4, 6, '#D9D9DE'),
+    cloud: cloud(-4, -2, '#8B8B94', 'back') + cloud(2, 4, '#F2F2F0'),
+    fog: cloud(0, -4, '#B9B9C0') + `<g stroke="#A8A8B0" stroke-width="2.4" stroke-linecap="round"><line class="wx-fog${a}" x1="10" y1="38" x2="34" y2="38"/><line class="wx-fog${a} f2" x1="15" y1="43" x2="39" y2="43"/></g>`,
+    rain: cloud(0, -4, '#D9D9DE') + drops,
+    storm: cloud(0, -5, '#9C9CA6') + `<path class="wx-bolt${a}" d="M25 30l-6 9h5l-3 8 9-11h-5l3-6z" fill="#FFD23F"/>` + drops
+  }[kind] || '';
+  return `<svg width="${size}" height="${size}" viewBox="0 0 48 48" aria-hidden="true" style="overflow:visible">${body}</svg>`;
 }
 
 /* ---------- prompts ---------- */
@@ -198,7 +250,7 @@ Rules: no weight, beauty or body-shaming words. body_shape in tailoring terms (e
 Profile:
 ${profileText()}
 ${wardrobe ? `Prefer these items the user owns (mark from_wardrobe true when used):\n${wardrobe}` : ''}
-Weather today: ${wxText() || 'humid coastal, warm'}.\nExtra notes: ${notes || 'none'}.
+Weather today: ${wxText() || 'humid coastal, warm'}.\nExtra notes: ${notes || 'none'}.${UI.anchor ? `\nBuild the outfit AROUND this item the user owns (include it, from_wardrobe true): ${UI.anchor}` : ''}
 Include every piece: top, bottom, footwear, and the right accessories (jewellery, watch, belt, eyewear, bag). For Riding include helmet, jacket, gloves, boots. For Wedding include Indian or Indo-western options and jewellery. Choose fabrics and layers for that weather (rain → quick-dry, dark bottoms, no suede).
 Prices: realistic Indian online prices (Amazon.in, Flipkart, Myntra) in INR, total within budget where possible.
 Return JSON only:
@@ -216,6 +268,20 @@ Weather: ${wxText() || 'warm, humid'}.
 Judge only clothes: colour harmony, fit, proportions, footwear, accessories, occasion match, weather match. Never judge face or body.
 Return JSON only: {"score":0,"verdict":"one line","works":["",""],"fix":["",""],"swaps":[{"item":"what to buy or swap","query":"shopping search words"}]}
 score 0-100. 2-3 works, 2-3 fixes, 1-3 swaps.`,
+  week: (lines, wardrobe) => `Plan one outfit per day for this week.
+Profile:
+${profileText()}
+Days (occasion; forecast):
+${lines}
+${wardrobe ? `Use items the user owns where they fit (mark from_wardrobe true), repeat good pieces smartly:\n${wardrobe}` : 'Suggest pieces to buy only where needed.'}
+Match fabric to each day's weather. Keep the week varied but cohesive.
+Return JSON only: {"days":[{"date":"YYYY-MM-DD","occasion":"","title":"","items":[{"category":"","name":"","color_name":"","hex":"#RRGGBB","price_inr":0,"query":"","from_wardrobe":false}],"tip":""}]}`,
+  pack: (dest, days, acts, wx) => `Make a packing list for a ${days}-day trip to ${dest}. Activities: ${acts.join(', ')}.
+Forecast there: ${wx || 'unknown, assume warm'}.
+Profile:
+${profileText()}
+Mix-and-match capsule: fewest clothes for the most outfits. Include grooming, toiletries, tech, documents, and riding gear if Ride.
+Return JSON only: {"capsule_note":"","items":[{"group":"Clothes|Shoes|Accessories|Grooming|Toiletries|Tech|Documents|Other","name":"","qty":1}],"outfits":[{"day":1,"look":"short outfit description"}]}`,
   posture: () => `You are a body-language and posture coach. Look at this photo of a person standing or sitting. Return JSON only:
 {"score":0,"observations":[""],"drills":[""]}
 score 0-100 for posture and open body language only. 3 observations, 3 short drills. Kind, specific, no looks judgement.`
@@ -298,7 +364,7 @@ const V = {};
 
 V.onboard = () => `
   <div class="col" style="gap:6px;margin-top:8px">
-    <span class="badge lime" style="align-self:flex-start">v1.1 · test build</span>
+    <span class="badge lime" style="align-self:flex-start">v1.2 · test build</span>
     <h1>Welcome to StyleOS</h1>
     <p class="muted" style="margin:0">Your personal stylist. Outfits with prices, try-on on your photo, hair, fitness and a coach.</p>
   </div>
@@ -323,9 +389,10 @@ V.home = () => {
   const hello = new Date().getHours() < 12 ? 'Morning' : new Date().getHours() < 17 ? 'Afternoon' : 'Evening';
   return `
   <div class="row between">
-    <div><div class="muted">${esc(new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${esc(s.city)}${S.weather ? ` · ${S.weather.t}° ${WX(S.weather.code)} · rain ${S.weather.rain}%` : ''}</div><h1>${hello}${s.name ? ', ' + esc(s.name) : ''}</h1></div>
+    <div><div class="muted">${esc(new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${esc(s.city)}</div><h1>${hello}${s.name ? ', ' + esc(s.name) : ''}</h1></div>
     <a href="#settings" class="btn sm" aria-label="Settings" style="width:44px;height:44px;padding:0;border-radius:22px">${I(IC.gear)}</a>
   </div>
+  ${V.wxCard()}
   ${l ? `
   <section class="card hero" aria-label="Latest look">
     <div class="row between"><span class="eyebrow">Latest look · ${esc(l.occasion)}</span><span class="badge dark">${l.items.length} pieces</span></div>
@@ -350,10 +417,35 @@ V.home = () => {
   </a>`;
 };
 
+const hr = (h) => { const n = Number(h); return n === 0 ? '12 AM' : n < 12 ? `${n} AM` : n === 12 ? '12 PM' : `${n - 12} PM`; };
+V.wxCard = () => {
+  const w = S.weather;
+  if (!w?.now && UI.wxFail) return '';
+  if (!w?.now) return `<section class="card wx" aria-label="Weather loading"><div class="row" style="gap:14px"><div class="wx-skel"></div><div class="col" style="gap:6px;flex:1"><div class="wx-skel line"></div><div class="wx-skel line short"></div></div></div></section>`;
+  const n = w.now, rain = Math.max(w.today.rain, ...w.hours.slice(0, 8).map((h) => h.rain));
+  const upd = new Date(w.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  return `
+  <section class="card wx" aria-label="Weather in ${esc(w.place || w.city)}">
+    <div class="row" style="gap:12px;align-items:center">
+      <div class="wx-ic">${wxIcon(wxKind(n.code, n.day), 68)}</div>
+      <div class="col" style="gap:2px;flex:1;min-width:0">
+        <div class="row" style="gap:8px;align-items:baseline"><span class="wx-t">${n.t}°</span><span class="wx-c">${WX(n.code)}</span></div>
+        <span class="small muted">Feels ${n.feels}° · H ${w.today.max}° L ${w.today.min}°</span>
+      </div>
+      <div class="wx-stats" aria-label="Details">
+        <span><b>${rain}%</b> rain</span><span><b>${n.rh}%</b> humid</span><span><b>${n.wind}</b> km/h</span>
+      </div>
+    </div>
+    <div class="wx-tip">${I(IC.hanger, 18)}<span>${esc(wearTip(w))}</span></div>
+    <div class="wx-hours" role="list" aria-label="Next hours">${w.hours.map((h) => `<div class="wx-h" role="listitem"><span class="small muted">${hr(h.h)}</span>${wxIcon(wxKind(h.code, h.day), 28, false)}<b>${h.t}°</b><span class="wx-r">${h.rain >= 20 ? h.rain + '%' : ''}</span></div>`).join('')}</div>
+    <div class="row between small muted"><span>Sunrise ${esc(w.today.sunrise)} · Sunset ${esc(w.today.sunset)} · UV ${w.today.uv}</span><button class="wx-ref" data-act="wxRefresh" aria-label="Refresh weather, updated ${esc(upd)}">${esc(upd)} ↻</button></div>
+  </section>`;
+};
+
 V.style = () => `
   <div class="row between"><h1>Outfit Lab</h1><span class="badge">Budget ${inr(S.settings.budget)}</span></div>
-  <div class="seg" role="tablist">${[['lab', 'Lab'], ['rate', 'Rate'], ['wardrobe', 'Closet'], ['saved', 'Saved']].map(([k, l]) => `<button role="tab" aria-selected="${UI.seg === k}" class="${UI.seg === k ? 'on' : ''}" data-act="seg" data-v="${k}">${l}</button>`).join('')}</div>
-  ${UI.seg === 'lab' ? V.lab() : UI.seg === 'rate' ? V.rate() : UI.seg === 'wardrobe' ? V.wardrobe() : V.saved()}`;
+  <div class="seg" role="tablist">${[['lab', 'Lab'], ['week', 'Week'], ['rate', 'Rate'], ['wardrobe', 'Closet'], ['saved', 'Saved']].map(([k, l]) => `<button role="tab" aria-selected="${UI.seg === k}" class="${UI.seg === k ? 'on' : ''}" data-act="seg" data-v="${k}">${l}</button>`).join('')}</div>
+  ${UI.seg === 'lab' ? V.lab() : UI.seg === 'rate' ? V.rate() : UI.seg === 'week' ? V.week() : UI.seg === 'wardrobe' ? V.wardrobe() : V.saved()}`;
 
 V.lookCard = (l, idx, savedMode) => `
   <section class="card">
@@ -364,7 +456,7 @@ V.lookCard = (l, idx, savedMode) => `
         <span class="tile" style="background:${hex(i.hex)}"></span>
         <div style="flex:1;min-width:0">
           <div class="row between"><b style="font-size:14px">${esc(i.name)}</b><b style="font-size:14px">${i.from_wardrobe ? '<span class="badge">Yours</span>' : inr(i.price_inr)}</b></div>
-          <div class="small muted">${esc(i.category)} · ${esc(i.color_name)}</div>
+          <div class="small muted">${esc([i.category, i.color_name].filter(Boolean).join(' · '))}</div>
           ${i.from_wardrobe ? '' : shopLinks(i.query || i.name, `<button class="wish ${S.wishlist.some((w) => w.name === i.name) ? 'on' : ''}" data-act="wish" data-src="${savedMode ? 'saved' : 'look'}" data-l="${savedMode ? idx : 0}" data-i="${(l.items || []).indexOf(i)}" aria-label="Add ${esc(i.name)} to wishlist" aria-pressed="${S.wishlist.some((w) => w.name === i.name)}">♡ Wish</button>`)}
         </div>
       </div>`).join('')}</div>
@@ -372,6 +464,7 @@ V.lookCard = (l, idx, savedMode) => `
     ${(l.tips || []).length ? `<ul class="muted" style="margin:0;padding-left:18px">${list(l.tips)}</ul>` : ''}
     <div class="row">
       ${savedMode ? `<button class="btn sm danger" data-act="delSaved" data-i="${idx}">${I(IC.trash, 16)} Remove</button>` : `<button class="btn sm" data-act="saveLook">${S.saved.some((x) => x.id === l.id) ? 'Saved ✓' : 'Save look'}</button>`}
+      <button class="btn sm" data-act="shareLook" data-src="${savedMode ? 'saved' : 'look'}" data-l="${savedMode ? idx : 0}">Share</button>
       <a href="#tryon" class="btn sm primary flex1">Try on me</a>
     </div>
   </section>`;
@@ -383,12 +476,64 @@ V.lab = () => `
   <button class="btn primary" data-act="genLook">${I(IC.spark)} Style me for ${esc(UI.occ)}</button>
   ${S.looks[0] ? V.lookCard(S.looks[0]) : `<div class="empty"><span class="muted">No look yet. Tap the button above.</span></div>`}`;
 
+const DAYDEF = (d) => { const wd = new Date(d + 'T12:00').getDay(); return wd === 0 ? 'Indoor' : wd === 6 ? 'Casual' : 'Office'; };
+V.week = () => {
+  const w = S.weather;
+  const days = w?.days || [];
+  const plan = S.week && S.week.days?.length ? S.week : null;
+  const PACT = ['Casual', 'Beach', 'Business', 'Wedding', 'Trek', 'Ride', 'Nightlife'];
+  return `
+  <section class="card">
+    <div class="row between"><h2>Week planner</h2><span class="badge">${days.length ? '7-day forecast' : 'Forecast loading'}</span></div>
+    ${days.length ? `<div class="wk">${days.map((d) => { const occ = S.weekOcc[d.date] || DAYDEF(d.date); return `
+      <div class="wk-d">
+        <span class="small" style="font-weight:600">${esc(new Date(d.date + 'T12:00').toLocaleDateString('en-IN', { weekday: 'short' }))}</span>
+        ${wxIcon(wxKind(d.code, true), 30, false)}
+        <span class="small">${d.max}°<span class="muted"> ${d.min}°</span></span>
+        <span class="wx-r">${d.rain >= 30 ? d.rain + '%' : ''}</span>
+        <label class="sr" for="occ-${d.date}">Occasion ${esc(d.date)}</label>
+        <select class="wk-s" id="occ-${d.date}" data-act-change="weekOcc" data-d="${d.date}">${OCC.map((o) => `<option ${o === occ ? 'selected' : ''}>${o}</option>`).join('')}</select>
+      </div>`; }).join('')}</div>
+    <button class="btn primary" data-act="planWeek">${I(IC.spark)} Plan my week</button>` : `<p class="muted" style="margin:0">Weather is needed for the planner. Check your city in Settings.</p>`}
+  </section>
+  ${plan ? plan.days.map((d, i) => `
+  <section class="card" style="gap:8px">
+    <div class="row between"><span class="label">${esc(new Date(d.date + 'T12:00').toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' }))} · ${esc(d.occasion)}</span><button class="btn sm" data-act="useDay" data-i="${i}">Open</button></div>
+    <b style="font-size:16px">${esc(d.title)}</b>
+    <div class="row" style="flex-wrap:wrap;gap:6px">${(d.items || []).map((it) => `<span class="wk-it"><span class="dot" style="background:${hex(it.hex)}"></span>${esc(it.name)}${it.from_wardrobe ? ' ·&nbsp;yours' : ''}</span>`).join('')}</div>
+    ${d.tip ? `<span class="small muted">${esc(d.tip)}</span>` : ''}
+  </section>`).join('') : ''}
+  <section class="card">
+    <h2>Pack for a trip</h2>
+    <form class="col" data-form="pack" style="gap:10px">
+      <div class="grid2">
+        <div class="field"><label for="pk-dest">Destination</label><input class="input" id="pk-dest" name="dest" required placeholder="e.g. Goa" data-bind="packDest" value="${esc(UI.packDest ?? S.pack?.dest ?? '')}"></div>
+        <div class="field"><label for="pk-days">Days</label><input class="input" id="pk-days" name="days" type="number" inputmode="numeric" min="1" max="21" data-bind="packDays" value="${esc(UI.packDays ?? S.pack?.days ?? 3)}"></div>
+      </div>
+      <div class="chips" role="group" aria-label="Activities">${PACT.map((a) => `<button type="button" class="chip lime ${UI.packActs.includes(a) ? 'on' : ''}" aria-pressed="${UI.packActs.includes(a)}" data-act="packAct" data-v="${a}">${a}</button>`).join('')}</div>
+      <button class="btn primary" type="submit">${I(IC.spark)} Make packing list</button>
+    </form>
+  </section>
+  ${S.pack?.items?.length ? (() => {
+    const groups = [...new Set(S.pack.items.map((x) => x.group || 'Other'))];
+    const done = S.pack.items.filter((x) => x.done).length;
+    return `<section class="card">
+      <div class="row between"><b>${esc(S.pack.dest)} · ${esc(S.pack.days)} days</b><span class="badge lime">${done}/${S.pack.items.length} packed</span></div>
+      ${S.pack.wx ? `<span class="small muted">${esc(S.pack.wx)}</span>` : ''}
+      ${S.pack.capsule_note ? `<span class="small">${esc(S.pack.capsule_note)}</span>` : ''}
+      ${groups.map((g) => `<span class="label" style="margin-top:4px">${esc(g)}</span><div>${S.pack.items.map((x, i) => (x.group || 'Other') !== g ? '' : `<button class="check" data-act="packTick" data-i="${i}" aria-pressed="${!!x.done}"><span class="box ${x.done ? 'on' : ''}">${x.done ? I(IC.check, 14) : ''}</span><span class="flex1" style="${x.done ? 'text-decoration:line-through;opacity:.6' : ''}">${esc(x.name)}</span><span class="muted">×${esc(x.qty || 1)}</span></button>`).join('')}</div>`).join('')}
+      ${(S.pack.outfits || []).length ? `<span class="label" style="margin-top:4px">Outfits</span><ul class="small" style="margin:0;padding-left:18px">${S.pack.outfits.map((o) => `<li><b>Day ${esc(o.day)}:</b> ${esc(o.look)}</li>`).join('')}</ul>` : ''}
+      <button class="btn sm danger" data-act="packClear" style="align-self:flex-start">Clear list</button>
+    </section>`;
+  })() : ''}`;
+};
+
 V.wardrobe = () => `
   <button class="btn primary" data-act="addItem">${I(IC.plus)} Add clothing photo</button>
   ${S.wardrobe.length ? `<div class="gallery">${S.wardrobe.map((w, i) => `
     <div class="g"><img data-blob="${esc(w.key)}" alt="${esc(w.name)}">
       <div style="position:absolute;left:8px;top:8px" class="badge">${esc(w.category)}</div>
-      <div class="ga"><button class="btn sm primary flex1" data-act="garmFromW" data-i="${i}">Try on</button><button class="btn sm" aria-label="Delete ${esc(w.name)}" data-act="delItem" data-i="${i}">${I(IC.trash, 16)}</button></div>
+      <div class="ga"><button class="btn sm primary flex1" data-act="styleIt" data-i="${i}">Style it</button><button class="btn sm" data-act="garmFromW" data-i="${i}">Try</button><button class="btn sm" aria-label="Delete ${esc(w.name)}" data-act="delItem" data-i="${i}">${I(IC.trash, 16)}</button></div>
     </div>`).join('')}</div>` : `<div class="empty"><span class="muted">Photograph your clothes. AI tags them, and Outfit Lab can mix them in.</span></div>`}`;
 
 V.saved = () => {
@@ -592,7 +737,7 @@ V.settings = () => {
 function render() {
   let t = location.hash.slice(1) || 'home';
   if (!S.onboarded) t = 'onboard';
-  if (!V[t] || ['lab', 'wardrobe', 'saved', 'plan', 'posture', 'coach', 'lookCard', 'rate', 'progress'].includes(t)) t = 'home';
+  if (!V[t] || ['lab', 'wardrobe', 'saved', 'plan', 'posture', 'coach', 'lookCard', 'rate', 'progress', 'week', 'wxCard'].includes(t)) t = 'home';
   $('#view').innerHTML = V[t]();
   $('#nav').innerHTML = t === 'onboard' ? '' : navHTML(t);
   $('#nav').hidden = t === 'onboard';
@@ -616,6 +761,50 @@ const A = {
   mood(el) { S.moods[today()] = el.dataset.v; save(); render(); toast(el.dataset.v === 'Low' ? 'Thanks for sharing. Coach is here if you want to talk.' : 'Logged.'); },
   openCoach() { UI.fitSeg = 'coach'; },
   openRate() { UI.seg = 'rate'; },
+  async wxRefresh() { await run('Updating weather…', async () => { if (!(await getWeather(true))) throw new Error('Weather unavailable right now. Try later.'); render(); }); },
+  async planWeek() {
+    const days = S.weather?.days; if (!days?.length) return toast('No forecast yet.');
+    await run('Planning your week…', async () => {
+      const lines = days.map((d) => `${d.date} (${new Date(d.date + 'T12:00').toLocaleDateString('en-US', { weekday: 'short' })}): ${S.weekOcc[d.date] || DAYDEF(d.date)}; ${d.min}–${d.max}°C, ${WX(d.code)}, rain ${d.rain}%`).join('\n');
+      const ward = S.wardrobe.length ? S.wardrobe.map((x) => `- ${x.category}: ${x.name} (${x.color_name})`).join('\n') : '';
+      const r = await gemini({ prompt: P.week(lines, ward) });
+      if (!Array.isArray(r.days) || !r.days.length) throw new Error('No plan returned. Try again.');
+      r.days.forEach((d) => (d.items = Array.isArray(d.items) ? d.items : []));
+      S.week = { at: today(), days: r.days }; save(); render();
+    });
+  },
+  useDay(el) {
+    const d = S.week?.days?.[Number(el.dataset.i)]; if (!d) return;
+    S.looks.unshift({ id: Date.now(), occasion: d.occasion, title: d.title, why: d.tip || '', items: d.items, tips: [] });
+    S.looks = S.looks.slice(0, 20); UI.seg = 'lab'; save(); render(); window.scrollTo(0, 0);
+  },
+  packAct(el) {
+    const v = el.dataset.v, i = UI.packActs.indexOf(v);
+    if (i >= 0) UI.packActs.splice(i, 1); else UI.packActs.push(v);
+    if (!UI.packActs.length) UI.packActs.push('Casual');
+    document.querySelectorAll('[data-act=packAct]').forEach((b) => { const on = UI.packActs.includes(b.dataset.v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  },
+  packTick(el) { const x = S.pack?.items?.[Number(el.dataset.i)]; if (x) { x.done = !x.done; save(); render(); } },
+  packClear() { if (confirm('Clear packing list?')) { S.pack = null; save(); render(); } },
+  styleIt(el) {
+    const w = S.wardrobe[Number(el.dataset.i)]; if (!w) return;
+    UI.anchor = `${w.color_name} ${w.name} (${w.category})`.trim();
+    UI.seg = 'lab'; render(); A.genLook();
+  },
+  async shareLook(el) {
+    const l = el.dataset.src === 'saved' ? S.saved[Number(el.dataset.l)] : S.looks[0];
+    if (!l) return;
+    await run('Making your card…', async () => {
+      const blob = await lookCardImage(l);
+      const file = new File([blob], `styleos-${(l.title || 'look').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`, { type: 'image/png' });
+      if (navigator.canShare?.({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: l.title, text: `${l.title} · StyleOS` }); } catch (e) { if (e.name !== 'AbortError') throw e; }
+      } else {
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click();
+        toast('Card saved to downloads');
+      }
+    });
+  },
   async rateFit() {
     const key = 'rate_' + Date.now();
     const img = await addPhoto(key, 1024);
@@ -665,6 +854,7 @@ const A = {
       UI.garmDesc = (r.items.find((i) => /shirt|tee|t-shirt|kurta|top|jacket/i.test(i.category)) || r.items[0]).name;
       save(); render();
     });
+    UI.anchor = null;
   },
   saveLook() {
     const l = S.looks[0]; if (!l) return;
@@ -806,6 +996,35 @@ const A = {
   }
 };
 
+/* ---------- share card ---------- */
+async function lookCardImage(l) {
+  try { await document.fonts.load('700 64px "Space Grotesk"'); await document.fonts.load('500 32px Inter'); } catch {}
+  const items = (l.items || []).slice(0, 7);
+  const W = 1080, H = Math.max(1080, 430 + items.length * 120 + 230), c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const SG = '"Space Grotesk", system-ui, sans-serif', IN = 'Inter, system-ui, sans-serif';
+  x.fillStyle = '#0E0E10'; x.fillRect(0, 0, W, H);
+  x.fillStyle = '#C6F432'; x.beginPath(); x.roundRect(64, 64, W - 128, 300, 48); x.fill();
+  x.fillStyle = '#0E0E10'; x.font = `600 30px ${IN}`; x.fillText(String(l.occasion || 'Look').toUpperCase(), 112, 140);
+  x.font = `700 72px ${SG}`;
+  const words = String(l.title || '').split(/\s+/); let line = '', y = 230;
+  for (const wd of words) { if (x.measureText(line + wd).width > W - 224 && line) { x.fillText(line.trim(), 112, y); line = ''; y += 80; if (y > 320) break; } line += wd + ' '; }
+  if (y <= 320) x.fillText(line.trim(), 112, y);
+  let iy = 430;
+  for (const it of items) {
+    x.fillStyle = hex(it.hex); x.beginPath(); x.roundRect(64, iy, 96, 96, 24); x.fill();
+    x.fillStyle = '#F2F2F0'; x.font = `600 38px ${IN}`; x.fillText(String(it.name).slice(0, 30), 190, iy + 44);
+    x.fillStyle = '#A8A8B0'; x.font = `400 28px ${IN}`; x.fillText([it.category, it.color_name].filter(Boolean).join(' · ').slice(0, 40), 190, iy + 84);
+    x.fillStyle = '#F2F2F0'; x.font = `600 34px ${IN}`; x.textAlign = 'right'; x.fillText(it.from_wardrobe ? 'Owned' : inr(it.price_inr), W - 64, iy + 58); x.textAlign = 'left';
+    iy += 120;
+  }
+  x.strokeStyle = '#2A2A30'; x.lineWidth = 2; x.beginPath(); x.moveTo(64, H - 170); x.lineTo(W - 64, H - 170); x.stroke();
+  x.fillStyle = '#A8A8B0'; x.font = `400 30px ${IN}`; x.fillText('Total · approx', 64, H - 100);
+  x.fillStyle = '#F2F2F0'; x.font = `700 56px ${SG}`; x.textAlign = 'right'; x.fillText(inr(lookTotal(l)), W - 64, H - 92); x.textAlign = 'left';
+  x.fillStyle = '#B8A7FF'; x.font = `700 28px ${SG}`; x.fillText('StyleOS', 64, H - 40);
+  return new Promise((r) => c.toBlob(r, 'image/png'));
+}
+
 /* ---------- live posture coach (MediaPipe Pose, on-device) ---------- */
 let live = null;
 const CUES = {
@@ -944,6 +1163,7 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   const b = e.target.dataset?.bind; if (b && e.target.type === 'checkbox') UI[b] = e.target.checked;
+  if (e.target.dataset?.actChange === 'weekOcc') { S.weekOcc[e.target.dataset.d] = e.target.value; save(); }
 });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
@@ -977,6 +1197,20 @@ document.addEventListener('submit', async (e) => {
       r.weekly.forEach((x) => (x.moves = Array.isArray(x.moves) ? x.moves : []));
       S.plan = r; save(); render();
     });
+  } else if (kind === 'pack') {
+    const dest = d.dest.trim(), days = Math.min(21, Math.max(1, Number(d.days) || 3));
+    if (!dest) return;
+    await run(`Packing for ${dest}…`, async () => {
+      let wx = '';
+      try {
+        const f = await fetchForecast(dest);
+        if (f) { const ds = f.days.slice(0, Math.min(days, 7)); wx = `${f.place}: ${Math.min(...ds.map((x) => x.min))}–${Math.max(...ds.map((x) => x.max))}°C, rain up to ${Math.max(...ds.map((x) => x.rain))}%, mostly ${WX(ds[0].code).toLowerCase()}`; }
+      } catch {}
+      const r = await gemini({ prompt: P.pack(dest, days, UI.packActs, wx) });
+      if (!Array.isArray(r.items) || !r.items.length) throw new Error('No list returned. Try again.');
+      S.pack = { dest, days, wx, capsule_note: r.capsule_note || '', items: r.items.map((x) => ({ ...x, done: false })), outfits: r.outfits || [] };
+      save(); render();
+    });
   } else if (kind === 'chat') {
     const t = d.msg; form.reset(); coachSend(t);
   }
@@ -984,6 +1218,7 @@ document.addEventListener('submit', async (e) => {
 
 /* ---------- boot ---------- */
 render();
+if (S.weather && !S.weather.now) S.weather = null;
 if (S.onboarded) getWeather().then((ch) => { if (ch && ['', '#home', '#style'].includes(location.hash)) render(); });
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});

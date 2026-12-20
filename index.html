@@ -114,7 +114,47 @@ select.input{appearance:none}
 @keyframes sew{to{stroke-dashoffset:-22}}
 .l-msg{font-family:'Space Grotesk',sans-serif;font-size:20px;font-weight:700;margin-top:96px}
 .l-sub{color:var(--muted);font-size:13px;max-width:280px;min-height:36px}
-@media (prefers-reduced-motion:reduce){.hanger,.thread{animation:none}}
+
+/* weather */
+.wx{gap:12px}
+.wx-ic{width:68px;height:68px;flex:none;display:flex;align-items:center;justify-content:center}
+.wx-t{font-family:'Space Grotesk',sans-serif;font-size:46px;font-weight:700;line-height:1;letter-spacing:-1.5px}
+.wx-c{font-weight:600;font-size:15px}
+.wx-stats{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted);text-align:right;flex:none}
+.wx-stats b{color:var(--text);font-weight:600}
+.wx-tip{display:flex;gap:10px;align-items:flex-start;background:#22222A;border-radius:16px;padding:10px 12px;font-size:13px;line-height:1.4}
+.wx-tip svg{color:var(--lime);flex:none;margin-top:1px}
+.wx-hours{display:flex;gap:6px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -14px;padding:0 14px 2px;scrollbar-width:none}
+.wx-hours::-webkit-scrollbar{display:none}
+.wx-h{flex:none;width:54px;scroll-snap-align:start;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0;border-radius:16px;background:#1F1F24;font-size:14px}
+.wx-r{font-size:11px;color:var(--cyan);min-height:13px;font-weight:600}
+.wx-ref{background:none;border:none;color:var(--muted);font-size:12px;min-height:32px;padding:0 0 0 8px}
+.wx-skel{width:68px;height:68px;border-radius:20px;background:#22222A}
+.wx-skel.line{width:60%;height:18px;border-radius:9px}.wx-skel.line.short{width:40%}
+.wxa{transform-box:fill-box;transform-origin:center}
+.wx-sun.wxa .wx-rays{transform-box:fill-box;transform-origin:center;animation:wx-spin 38s linear infinite}
+.wx-sun.wxa circle{animation:wx-glow 5.5s ease-in-out infinite}
+.wx-cloud.wxa{animation:wx-drift 7.3s ease-in-out infinite alternate}
+.wx-cloud.wxa.back{animation-duration:9.1s;animation-delay:-3s}
+.wx-drop.wxa{animation:wx-fall 1.15s cubic-bezier(.5,0,.9,.6) infinite}
+.wx-drop.d1{animation-delay:.42s}.wx-drop.d2{animation-delay:.81s}
+.wx-bolt.wxa{animation:wx-flash 4.7s steps(1) infinite}
+.wx-fog.wxa{animation:wx-drift 5.2s ease-in-out infinite alternate}.wx-fog.f2{animation-delay:-2.4s}
+.wx-moon.wxa .wx-star{animation:wx-twinkle 3.3s ease-in-out infinite}.wx-moon.wxa .s2{animation-delay:-1.7s}
+@keyframes wx-spin{to{transform:rotate(360deg)}}
+@keyframes wx-glow{0%,100%{opacity:1}50%{opacity:.86}}
+@keyframes wx-drift{0%{transform:translateX(-1.5px)}60%{transform:translateX(1.2px)}100%{transform:translateX(2.2px)}}
+@keyframes wx-fall{0%{transform:translateY(-3px);opacity:0}20%{opacity:1}100%{transform:translateY(6px);opacity:0}}
+@keyframes wx-flash{0%,61%,66%,72%,100%{opacity:.25}62%,70%{opacity:1}}
+@keyframes wx-twinkle{0%,100%{opacity:1}50%{opacity:.25}}
+/* week */
+.wk{display:flex;gap:6px;overflow-x:auto;margin:0 -14px;padding:0 14px 2px;scrollbar-width:none}
+.wk::-webkit-scrollbar{display:none}
+.wk-d{flex:none;width:92px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 6px;border-radius:18px;background:#1F1F24}
+.wk-s{width:100%;min-height:36px;border-radius:12px;border:1px solid var(--line);background:#0E0E10;font-size:12px;padding:0 4px;text-align:center}
+.wk-it{display:inline-flex;align-items:center;gap:6px;font-size:12px;background:#22222A;border-radius:12px;padding:5px 9px}
+.dot{width:12px;height:12px;border-radius:6px;flex:none}
+@media (prefers-reduced-motion:reduce){.hanger,.thread,.wxa,.wxa *{animation:none!important}}
 </style>
 </head>
 <body>

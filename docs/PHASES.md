@@ -21,12 +21,19 @@
 - [x] Posture score trend chart (live + photo checks)
 - [x] Progress photos timeline with first-vs-latest compare (on device only)
 
+## Phase 2.5 — v1.2.0 (this build)
+- [x] Animated weather card: hand-drawn glyphs (sun, moon, clouds, rain, storm, fog), feels-like, H/L, rain, humidity, wind, UV, sunrise/sunset
+- [x] 12-hour forecast strip + local "what to wear" tip
+- [x] Week planner: 7-day forecast, occasion per day, AI plans an outfit for each day (uses wardrobe)
+- [x] Trip packing list: destination forecast, activities, capsule list with checkboxes + day outfits
+- [x] Closet "Style it": build a full look around one item you own
+- [x] Share any look as a 1080px image card (Android share sheet, or download)
+
 ## Phase 3 — Next
 - Real product results with images + live prices (needs a tiny proxy on Oracle server)
 - Lower-body / full-outfit try-on (different try-on Space)
 - MediaPipe Face Mesh hair try-on overlay
 - Body-language video drill (eye contact, gestures) with live feedback
-- Weekly outfit planner from wardrobe + weather forecast
 
 ## Phase 4 — Native
 - Wrap with Capacitor → Android APK
